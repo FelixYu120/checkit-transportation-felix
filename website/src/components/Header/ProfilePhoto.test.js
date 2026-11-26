@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateProfilePhoto, withProfilePhotos, uploadProfilePhoto, removeProfilePhoto, prepareProfilePhoto, getProfilePhotoCrop } from './ProfilePhoto.js';
+import { validateProfilePhoto, withProfilePhotos, loadMyProfilePhoto, uploadProfilePhoto, removeProfilePhoto, prepareProfilePhoto, getProfilePhotoCrop } from './ProfilePhoto.js';
 
 const id = '00000000-0000-0000-0000-000000000001';
 const otherId = '00000000-0000-0000-0000-000000000002';
@@ -8,10 +8,11 @@ const oldPath = `${id}/00000000-0000-0000-0000-000000000010.webp`;
 const file = new File(['image'], 'photo.png', { type: 'image/png' });
 const blob = new Blob(['webp'], { type: 'image/webp' });
 
-function clientFixture({ rpcError = null, uploadError = null, savedAfterError = null, signingError = null, user = { id } } = {}) {
+function clientFixture({ rpcError = null, uploadError = null, downloadError = null, savedAfterError = null, signingError = null, user = { id } } = {}) {
   const calls = [];
   let uploadedPath;
   const storage = {
+    async download(path) { calls.push({action:'download',path}); return {data:blob,error:downloadError}; },
     async upload(path, body, options) { uploadedPath = path; calls.push({ action: 'upload', path, body, options }); return { error: uploadError }; },
     async remove(paths) { calls.push({ action: 'delete', paths }); return { error: null }; },
     async createSignedUrls(paths, expiry) { calls.push({ action: 'sign', paths, expiry }); return { data: paths.map(path => ({ path, signedUrl: `https://photos.example/${path}` })), error: signingError }; },
@@ -28,6 +29,29 @@ function clientFixture({ rpcError = null, uploadError = null, savedAfterError = 
     },
   };
 }
+
+test('editing the saved photo downloads only the verified owner’s private object', async () => {
+  const client=clientFixture();
+  const result=await loadMyProfilePhoto(client,{id,avatar_path:oldPath});
+  assert.equal(result.type,'image/webp');
+  assert.equal(await result.text(),await blob.text());
+  assert.deepEqual(client.calls,[{action:'download',path:oldPath}]);
+});
+
+test('photo editing rejects other owners, invalid paths, and signed-out sessions before storage access', async () => {
+  const client=clientFixture();
+  for (const profile of [{id:otherId,avatar_path:oldPath},{id,avatar_path:`${otherId}/00000000-0000-0000-0000-000000000010.webp`},{id,avatar_path:'https://photos.example/not-private.webp'}]) {
+    await assert.rejects(loadMyProfilePhoto(client,profile),/Reopen your profile/);
+  }
+  assert.deepEqual(client.calls,[]);
+  await assert.rejects(loadMyProfilePhoto(clientFixture({user:null}),{id,avatar_path:oldPath}),/Sign in/);
+});
+
+test('failed downloads cannot replace or remove the current photo', async () => {
+  const client=clientFixture({downloadError:new Error('Download unavailable')});
+  await assert.rejects(loadMyProfilePhoto(client,{id,avatar_path:oldPath}),/Download unavailable/);
+  assert.deepEqual(client.calls,[{action:'download',path:oldPath}]);
+});
 
 test('photo validation rejects empty files, SVG, fake image extensions, and files above 5 MB', () => {
   assert.doesNotThrow(() => validateProfilePhoto(file));

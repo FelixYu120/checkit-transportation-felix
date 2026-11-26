@@ -133,3 +133,34 @@ test('unreadable images cannot be saved and allow cancellation', async () => {
   assert.equal(button('Cancel').disabled, false);
   assert.equal(document.querySelector('.cropPreview'), null);
 });
+
+test('choosing a different photo resets its crop and releases the previous preview', async () => {
+  await mount();
+  await setZoom(2);
+  const replacement=new dom.window.File(['new-photo'],'replacement.png',{type:'image/png'});
+  await act(async()=>root.render(React.createElement(Editor,{...props(false),file:replacement})));
+  assert.equal(document.querySelector('[aria-label="Photo zoom"]').value,'1');
+  assert.deepEqual(fixture.revoked,['blob:local-profile-preview']);
+  await act(async()=>button('Save photo').click());
+  assert.deepEqual(fixture.saved,[{zoom:1,offsetX:0.5,offsetY:0.5}]);
+});
+
+test('an unreadable photo can be replaced without leaving the popup', async () => {
+  fixture.decodeError=new Error('Corrupt image');
+  await mount();
+  fixture.decodeError=null;
+  const replacement=new dom.window.File(['new-photo'],'replacement.png',{type:'image/png'});
+  await act(async()=>root.render(React.createElement(Editor,{...props(false),file:replacement})));
+  assert.equal(document.querySelector('[role="alert"]'),null);
+  assert.equal(button('Save photo').disabled,false);
+});
+
+test('an empty editor offers photo selection while Save stays disabled', async () => {
+  document.body.innerHTML='<div id="root"></div>';
+  root=createRoot(document.getElementById('root'));
+  let chosen=0;
+  await act(async()=>root.render(React.createElement(Editor,{...props(false),file:null,onChoose:()=>chosen++})));
+  await act(async()=>button('Choose photo').click());
+  assert.equal(chosen,1);
+  assert.equal(button('Save photo').disabled,true);
+});

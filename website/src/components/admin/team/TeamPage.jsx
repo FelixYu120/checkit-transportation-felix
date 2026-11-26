@@ -583,13 +583,17 @@ const TeamPage = () => {
               <dd>
                 {canEditActiveRole ? (
                   <form className={styles.roleEditor} onSubmit={saveMemberRole} aria-busy={savingRole}>
-                    <select id="team-member-role" aria-label="Member role" className={styles.input}
-                      value={selectedRole} disabled={savingRole || Boolean(resendingMemberId)}
-                      onChange={event => { setRoleDraft(event.target.value); setRoleFeedback(null); }}>
-                      {inviteRoles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
+                    <span className={styles.roleSelect}>
+                      <select id="team-member-role" aria-label="Member role" className={styles.input}
+                        value={selectedRole} disabled={savingRole || Boolean(resendingMemberId)}
+                        onChange={event => { setRoleDraft(event.target.value); setRoleFeedback(null); }}>
+                        {inviteRoles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                      </select>
+                      <ChevronDown size={15} aria-hidden="true" />
+                    </span>
                     <button className={styles.primaryButton} type="submit"
                       disabled={savingRole || Boolean(resendingMemberId) || selectedRole === normalizeRole(activeMember.role)}>
+                      <Check size={14} aria-hidden="true" />
                       {savingRole ? "Saving…" : "Save role"}
                     </button>
                   </form>

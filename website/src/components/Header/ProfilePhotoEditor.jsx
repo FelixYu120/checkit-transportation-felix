@@ -4,14 +4,17 @@ import styles from './ProfileModal.module.css';
 
 const clamp = value => Math.min(1, Math.max(0, value));
 
-export default function ProfilePhotoEditor({ file, busy, onSave, onCancel }) {
-  const [image, setImage] = useState(null);
-  const [error, setError] = useState('');
+export default function ProfilePhotoEditor({ file, busy, loading = false, onChoose, onRemove, hasPhoto, onSave, onCancel }) {
+  const [loadedImage, setImage] = useState(null);
+  const [loadError, setError] = useState(null);
+  const image = loadedImage?.file === file ? loadedImage : null;
+  const error = loadError && loadError.file === file ? loadError.message : '';
   const [crop, setCrop] = useState({ zoom: 1, offsetX: 0.5, offsetY: 0.5 });
   const drag = useRef(null);
   const pointers = useRef(new Map());
 
   useEffect(() => {
+    if (!file) return;
     let active = true;
     let url;
     const load = async () => {
@@ -22,8 +25,13 @@ export default function ProfilePhotoEditor({ file, busy, onSave, onCancel }) {
         picture.src = url;
         await picture.decode();
         if (!picture.naturalWidth || !picture.naturalHeight) throw new Error('Empty image');
-        if (active) setImage({ url, width: picture.naturalWidth, height: picture.naturalHeight });
-      } catch { if (active) setError('This photo could not be opened. Choose another image.'); }
+        if (active) {
+          pointers.current.clear(); drag.current = null;
+          setCrop({ zoom: 1, offsetX: 0.5, offsetY: 0.5 });
+          setError(null);
+          setImage({ file, url, width: picture.naturalWidth, height: picture.naturalHeight });
+        }
+      } catch { if (active) setError({ file, message: 'This photo could not be opened. Choose another image.' }); }
     };
     void load();
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
@@ -94,7 +102,7 @@ export default function ProfilePhotoEditor({ file, busy, onSave, onCancel }) {
   };
   const source = image ? getProfilePhotoCrop(image.width, image.height, crop) : null;
 
-  return <section className={styles.photoEditor} aria-label="Adjust profile photo" aria-busy={busy}>
+  return <section className={styles.photoEditor} aria-label="Adjust profile photo" aria-busy={busy || loading}>
     {error ? <p className={styles.errorMessage} role="alert">{error}</p> : image ? <>
       <div className={styles.cropPreview} role="img" aria-label="Circular photo crop preview" tabIndex={busy ? -1 : 0}
         onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
@@ -105,11 +113,19 @@ export default function ProfilePhotoEditor({ file, busy, onSave, onCancel }) {
         }} />
       </div>
       <p className={styles.photoHint}>Drag to reposition.</p>
-      <label className={styles.zoomControl}>Zoom
+      <label className={styles.zoomControl}><span>Zoom</span>
         <input aria-label="Photo zoom" type="range" min="1" max="3" step="0.05" value={crop.zoom} disabled={busy}
           onChange={event => { pointers.current.clear(); drag.current = null; setCrop(value => ({ ...value, zoom: Number(event.target.value) })); }} />
+        <output>{Math.round(crop.zoom * 100)}%</output>
       </label>
-    </> : <p className={styles.photoHint} role="status">Loading photo…</p>}
+    </> : loading || file ? <p className={styles.photoHint} role="status">Loading photo…</p> : <div className={styles.photoEmpty}>
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z" /><circle cx="12" cy="13" r="4" /></svg>
+    </div>}
+    {onChoose && <div className={styles.photoSourceActions}>
+      <button className={styles.photoButton} type="button" onClick={onChoose} disabled={busy}>{hasPhoto || file ? 'Change photo' : 'Choose photo'}</button>
+      {hasPhoto && onRemove && <button className={styles.photoRemove} type="button" onClick={onRemove} disabled={busy}>Remove</button>}
+      <p className={styles.photoHint}>JPG, PNG, or WebP · Up to 5 MB.</p>
+    </div>}
     <div className={styles.cropActions}>
       <button className={styles.photoRemove} type="button" onClick={onCancel} disabled={busy}>Cancel</button>
       <button className={styles.photoButton} type="button" onClick={() => onSave(crop)} disabled={busy || !image || Boolean(error)}>

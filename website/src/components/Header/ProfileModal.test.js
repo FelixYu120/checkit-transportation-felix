@@ -22,8 +22,10 @@ const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^
   else if (specifier === '../authentication/MfaPage.jsx') target = asModule(`import React, {useEffect} from ${JSON.stringify(reactUrl)}; export default function MfaFixture(props) { useEffect(()=>{globalThis.__profilePhotoTest.mfa=props;},[props]); return React.createElement('section', {'data-mfa-embedded':String(props.embedded)}, 'Authenticator settings'); }`);
   else if (specifier === './ProfileAvatar') target = avatarUrl;
   else if (specifier === './ProfilePhotoEditor') target = asModule(`import React from ${JSON.stringify(reactUrl)};
-    export default function Editor({onSave,onCancel,busy}) {return React.createElement('section',{'aria-label':'Adjust profile photo'},
-      React.createElement('button',{type:'button',disabled:busy,onClick:()=>onSave({zoom:2,offsetX:0.25,offsetY:0.75})},'Save photo'),
+    export default function Editor({file,onSave,onCancel,onChoose,onRemove,hasPhoto,loading,busy}) {return React.createElement('section',{'aria-label':'Adjust profile photo','data-source':file?.name||''},
+      React.createElement('button',{type:'button',disabled:busy,onClick:onChoose},'Change photo'),
+      hasPhoto&&React.createElement('button',{type:'button',className:'photoRemove',disabled:busy,onClick:onRemove},'Remove'),
+      React.createElement('button',{type:'button',disabled:busy||loading||!file,onClick:()=>onSave({zoom:2,offsetX:0.25,offsetY:0.75})},'Save photo'),
       React.createElement('button',{type:'button',disabled:busy,onClick:onCancel},'Cancel'));}
   `);
   else if (specifier.endsWith('.css')) target = asModule('export default new Proxy({}, {get: (_, key)=>String(key)});');
@@ -51,6 +53,12 @@ const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^
   else if (specifier === './ProfilePhoto.js') target = asModule(`
     export const PROFILE_PHOTO_ACCEPT='image/jpeg,image/png,image/webp';
     export {validateProfilePhoto} from ${JSON.stringify(new URL('./ProfilePhoto.js',import.meta.url).href)};
+    export const loadMyProfilePhoto=async(_client,profile)=>{
+      const fixture=globalThis.__profilePhotoTest;fixture.photoLoads.push(profile.id);
+      if(fixture.photoLoadGate)await fixture.photoLoadGate;
+      if(fixture.photoLoadError)throw fixture.photoLoadError;
+      return fixture.savedPhoto;
+    };
     export const uploadProfilePhoto=async(_client,file,options)=>{
       const fixture=globalThis.__profilePhotoTest;fixture.calls.push(file);
       fixture.crops.push(options?.crop);
@@ -73,10 +81,13 @@ const { default: ProfileAvatar } = await import(avatarUrl);
 const { createRoot } = await import('react-dom/client');
 let root;
 let closed;
+const resetPhotoLoad = () => Object.assign(fixture, {photoLoads:[],photoLoadGate:null,photoLoadError:null,savedPhoto:new dom.window.File(['saved-photo'],'profile-photo.webp',{type:'image/webp'})});
+resetPhotoLoad();
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   root = null;
   Object.assign(fixture, { calls: [], crops: [], profileWrites: [], profileSaveError: null, profileResult: null, userId: 'owner', error: null, gate: null, passwordError: null, passwordCalls: 0, notification: null });
+  resetPhotoLoad();
 });
 after(() => dom.window.close());
 async function mount(mode = 'edit') {
@@ -94,6 +105,82 @@ async function choosePhoto({confirm=true}={}) {
   if(confirm) await act(async()=>[...document.querySelectorAll('[aria-label="Adjust profile photo"] button')].find(button=>button.textContent==='Save photo').click());
   return file;
 }
+const editCurrentPhoto = async () => act(async () => [...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='Edit photo').click());
+const editorButton = text => [...document.querySelectorAll('[aria-label="Adjust profile photo"] button')].find(button=>button.textContent===text);
+
+test('Edit photo opens the saved image in the same dialog and saves its new crop', async () => {
+  await mount();
+  await editCurrentPhoto();
+  assert.equal(document.querySelectorAll('[role="dialog"]').length,1);
+  assert.equal(document.querySelector('#profile-settings-title').textContent,'Edit photo');
+  assert.deepEqual(fixture.photoLoads,['owner']);
+  assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.source,'profile-photo.webp');
+  assert.deepEqual(fixture.calls,[]);
+  assert.ok(editorButton('Change photo'));
+  await act(async()=>editorButton('Save photo').click());
+  assert.deepEqual(fixture.calls,[fixture.savedPhoto]);
+  assert.deepEqual(fixture.crops,[{zoom:2,offsetX:0.25,offsetY:0.75}]);
+  assert.equal(document.querySelector('.photoPreview img').src,'https://photos.example/new.webp');
+  assert.equal(document.querySelector('#profile-settings-title').textContent,'Profile & security');
+});
+
+test('canceling the current photo editor retains the saved photo and unsaved profile name', async () => {
+  await mount();
+  await enterName('Unsaved Name');
+  await editCurrentPhoto();
+  await act(async()=>document.querySelector('[aria-label="Back to profile"]').click());
+  assert.equal(document.querySelector('#profile-full-name').value,'Unsaved Name');
+  assert.equal(document.querySelector('.photoPreview img').src,'https://photos.example/old.webp');
+  assert.deepEqual(fixture.calls,[]);
+  assert.deepEqual(fixture.profileWrites,[]);
+  assert.equal(closed,0);
+});
+
+test('a late download cannot replace a newly chosen image', async () => {
+  await mount();
+  let release;
+  fixture.photoLoadGate=new Promise(resolve=>{release=resolve;});
+  try {
+    await editCurrentPhoto();
+    assert.equal(editorButton('Save photo').disabled,true);
+    const file=await choosePhoto({confirm:false});
+    await act(async()=>release());
+    assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.source,'my-photo.png');
+    await act(async()=>editorButton('Save photo').click());
+    assert.deepEqual(fixture.calls,[file]);
+  } finally {release();}
+});
+
+test('a download failure still allows a replacement from inside the photo popup', async () => {
+  await mount();
+  fixture.photoLoadError=new Error('Unavailable');
+  await editCurrentPhoto();
+  assert.match(document.querySelector('[role="alert"]').textContent,/Couldn’t open/);
+  assert.equal(editorButton('Save photo').disabled,true);
+  let picked=0;
+  document.querySelector('input[type="file"]').addEventListener('click',()=>picked++);
+  await act(async()=>editorButton('Change photo').click());
+  assert.equal(picked,1);
+  await choosePhoto();
+  assert.equal(document.querySelector('.photoPreview img').src,'https://photos.example/new.webp');
+});
+
+test('changing accounts while editing a photo cannot save it to another account', async () => {
+  await mount();
+  await editCurrentPhoto();
+  fixture.userId='another-user';
+  await act(async()=>editorButton('Save photo').click());
+  assert.deepEqual(fixture.calls,[]);
+  assert.match(document.querySelector('[role="alert"]').textContent,/Account changed/);
+  assert.equal(fixture.notification,null);
+});
+
+test('view-only profiles do not expose photo edits', async () => {
+  await mount('view');
+  assert.equal(document.querySelector('input[type="file"]'),null);
+  assert.equal([...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Edit photo'),false);
+  assert.deepEqual(fixture.photoLoads,[]);
+});
 
 test('uploading from Profile replaces the preview and notifies other screens', async () => {
   await mount();
@@ -170,13 +257,16 @@ test('upload failures keep the existing photo and show a retryable error', async
   await mount();
   fixture.error = new Error('Upload failed. Try again.');
   await choosePhoto();
-  assert.equal(document.querySelector('.photoPreview img').src, 'https://photos.example/old.webp');
   assert.match(document.querySelector('[role="alert"]').textContent, /Upload failed/);
   assert.equal(fixture.notification, null);
+  assert.equal(editorButton('Save photo').disabled,false);
+  await act(async()=>editorButton('Cancel').click());
+  assert.equal(document.querySelector('.photoPreview img').src, 'https://photos.example/old.webp');
 });
 
 test('removing a photo restores initials and notifies other screens', async () => {
   await mount();
+  await editCurrentPhoto();
   await act(async () => document.querySelector('.photoRemove').click());
   assert.equal(document.querySelector('.photoPreview img'), null);
   assert.equal(document.querySelector('.photoPreview').textContent, 'EU');
@@ -189,7 +279,7 @@ test('pending uploads disable duplicate submissions and prevent closing the edit
   fixture.gate = new Promise(resolve => { release = resolve; });
   await choosePhoto();
   assert.equal(document.querySelector('input[type="file"]').disabled, true);
-  assert.equal(document.querySelector('.saveBtn').disabled, true);
+  assert.equal(editorButton('Save photo').disabled, true);
   await act(async () => document.querySelector('.modalOverlay').click());
   assert.equal(closed, 0);
   await act(async () => { release(); });

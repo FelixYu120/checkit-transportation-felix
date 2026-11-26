@@ -73,6 +73,17 @@ async function currentUser(client) {
   return data.user;
 }
 
+export async function loadMyProfilePhoto(client, profile) {
+  const user = await currentUser(client);
+  if (user.id !== profile?.id || !validPath(profile)) {
+    throw new Error('Reopen your profile to edit this photo.');
+  }
+  const { data, error } = await client.storage.from(PROFILE_PHOTO_BUCKET).download(profile.avatar_path);
+  if (error) throw error;
+  validateProfilePhoto(data);
+  return new File([data], 'profile-photo.webp', { type: data.type });
+}
+
 async function clearUnusedPhoto(storage, path) {
   if (!path) return;
   try { await storage.remove([path]); } catch { /* A failed cleanup does not undo a saved profile. */ }

@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Save, MapPin, KeyRound, Eye, EyeOff, Camera, UserRound } from 'lucide-react';
+import { X, Save, MapPin, KeyRound, Eye, EyeOff, Camera, UserRound, ArrowLeft } from 'lucide-react';
 import supabase from '../helper/SupabaseClients';
 import styles from './ProfileModal.module.css';
 import MfaPage from '../authentication/MfaPage.jsx';
 import { createProfileView, fetchCurrentProfile } from './ProfileData.js';
 import ProfileAvatar from './ProfileAvatar';
 import ProfilePhotoEditor from './ProfilePhotoEditor';
-import { PROFILE_PHOTO_ACCEPT, validateProfilePhoto, uploadProfilePhoto, removeProfilePhoto, notifyProfileUpdated } from './ProfilePhoto.js';
+import { PROFILE_PHOTO_ACCEPT, validateProfilePhoto, loadMyProfilePhoto, uploadProfilePhoto, removeProfilePhoto, notifyProfileUpdated } from './ProfilePhoto.js';
 
 const normalizeRole = (role) => {
   const normalized = String(role || 'viewer').trim().toLowerCase();
@@ -16,10 +16,10 @@ const normalizeRole = (role) => {
 
 const formatRoleLabel = (role) => {
   const normalized = normalizeRole(role);
-  if (normalized === 'checkit_admin') return 'System Admin';
-  if (normalized === 'checkit_field_operator') return 'System Field Operator';
-  if (normalized === 'field_operator') return 'Institution Field Operator';
-  if (normalized === 'admin') return 'Institution Admin';
+  if (normalized === 'checkit_admin') return 'CheckIt Admin';
+  if (normalized === 'checkit_field_operator') return 'CheckIt Field Operator';
+  if (normalized === 'field_operator') return 'Field Operator';
+  if (normalized === 'admin') return 'Admin';
   return 'Viewer';
 };
 
@@ -34,6 +34,10 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
   const [saveError, setSaveError] = useState('');
   const originalName = useRef('');
   const photoInputRef = useRef(null);
+  const photoTriggerRef = useRef(null);
+  const photoLoadRef = useRef({ version: 0 });
+  const [photoEditorOpen, setPhotoEditorOpen] = useState(false);
+  const [photoLoading, setPhotoLoading] = useState(false);
   const [photoAction, setPhotoAction] = useState('');
   const [photoError, setPhotoError] = useState('');
   const [photoMessage, setPhotoMessage] = useState('');
@@ -51,6 +55,7 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
+    const photoLoads = photoLoadRef.current;
     const fetchUserProfile = async () => {
       setLoading(true);
       try {
@@ -70,11 +75,42 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
     };
 
     fetchUserProfile();
-    return () => { active = false; };
+    return () => { active = false; ++photoLoads.version; };
   }, [isOpen]);
 
+  const cancelPhotoEditor = () => {
+    if (photoSaving) return;
+    ++photoLoadRef.current.version;
+    setPhotoEditorOpen(false);
+    setPhotoLoading(false);
+    setPhotoDraft(null);
+    setPhotoError('');
+    window.setTimeout(() => photoTriggerRef.current?.focus(), 0);
+  };
+
   const handleClose = () => {
-    if (!saving && !photoSaving && !mfaBusy) onClose();
+    if (saving || photoSaving || mfaBusy) return;
+    if (photoEditorOpen) cancelPhotoEditor();
+    else onClose();
+  };
+
+  const openPhotoEditor = async () => {
+    if (saving || photoSaving || !profile.id || profileError || mode !== 'edit') return;
+    const request = ++photoLoadRef.current.version;
+    setPhotoEditorOpen(true);
+    setPhotoDraft(null);
+    setPhotoError('');
+    setPhotoMessage('');
+    setPhotoLoading(Boolean(profile.avatar_path));
+    if (!profile.avatar_path) return;
+    try {
+      const file = await loadMyProfilePhoto(supabase, profile);
+      if (request === photoLoadRef.current.version) setPhotoDraft(file);
+    } catch {
+      if (request === photoLoadRef.current.version) setPhotoError('Couldn’t open your photo. Choose another image.');
+    } finally {
+      if (request === photoLoadRef.current.version) setPhotoLoading(false);
+    }
   };
 
   const changePhoto = async (file, crop) => {
@@ -83,10 +119,14 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
     setPhotoError('');
     setPhotoMessage('');
     try {
+      const identity = await supabase.auth.getUser();
+      if (identity.error || identity.data?.user?.id !== profile.id) throw new Error('Account changed. Reopen your profile.');
       const photo = file ? await uploadProfilePhoto(supabase, file, { crop }) : await removeProfilePhoto(supabase);
       setProfile(current => ({ ...current, ...photo }));
       notifyProfileUpdated(photo);
       setPhotoDraft(null);
+      setPhotoEditorOpen(false);
+      ++photoLoadRef.current.version;
       setPhotoMessage(file ? (photo.avatar_url ? 'Photo updated.' : 'Photo saved. Reopen your profile to retry the preview.') : 'Photo removed.');
     } catch (error) {
       const unavailable = /bucket|set_my_profile_photo|schema cache/i.test(error.message || '');
@@ -188,21 +228,41 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
 
   return createPortal(
     <div className={styles.modalOverlay} onClick={handleClose}>
-      <div className={styles.modalContent} role="dialog" aria-modal="true" aria-labelledby="profile-settings-title" onClick={(e) => e.stopPropagation()}>
+      <div className={`${styles.modalContent} ${photoEditorOpen ? styles.photoModal : ''}`} role="dialog" aria-modal="true" aria-labelledby="profile-settings-title" onClick={(e) => e.stopPropagation()}
+        onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); handleClose(); } }}>
         
         <div className={styles.modalHeader}>
-          <div className={styles.headerTitle}><span className={styles.headerMark}><UserRound size={20} aria-hidden="true" /></span><h2 id="profile-settings-title">Profile &amp; security</h2></div>
-          <button className={styles.closeBtn} onClick={handleClose} disabled={saving || photoSaving || mfaBusy} aria-label="Close profile"><X size={20} /></button>
+          <div className={styles.headerTitle}>{photoEditorOpen ? <button type="button" className={styles.closeBtn} onClick={cancelPhotoEditor} disabled={photoSaving} aria-label="Back to profile" autoFocus><ArrowLeft size={20} /></button> : <span className={styles.headerMark}><UserRound size={20} aria-hidden="true" /></span>}<h2 id="profile-settings-title">{photoEditorOpen ? 'Edit photo' : 'Profile & security'}</h2></div>
+          <button className={styles.closeBtn} onClick={handleClose} disabled={saving || photoSaving || mfaBusy} aria-label={photoEditorOpen ? 'Close photo editor' : 'Close profile'}><X size={20} /></button>
         </div>
 
-        <nav className={styles.settingsNav} aria-label="Account settings">
+        {!photoEditorOpen && <nav className={styles.settingsNav} aria-label="Account settings">
           {[['profile','Profile'],['password','Password'],['authenticator','Two-step']].map(([key,label]) => <button key={key} type="button" aria-label={key==='authenticator'?'Two-step verification':label} aria-current={panel===key?'page':undefined} className={panel===key?styles.activePanel:undefined} disabled={saving || photoSaving || mfaBusy} onClick={()=>changePanel(key)}>{label}</button>)}
-        </nav>
+        </nav>}
         {loading ? (
           <div className={styles.loading}>Loading profile…</div>
         ) : (
           <div className={styles.modalBody}>
-            {panel === 'authenticator' ? <MfaPage embedded onVerified={onClose} onBusyChange={setMfaBusy} /> : panel === 'password' ? (
+            {mode === 'edit' && <input ref={photoInputRef} type="file" accept={PROFILE_PHOTO_ACCEPT} hidden
+              aria-label="Choose profile photo" disabled={saving || photoSaving || Boolean(profileError) || !profile.id}
+              onChange={event => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                try {
+                  validateProfilePhoto(file);
+                  ++photoLoadRef.current.version;
+                  setPhotoLoading(false);
+                  setPhotoError(''); setPhotoMessage('');
+                  setPhotoDraft(file); setPhotoEditorOpen(true);
+                } catch (error) { setPhotoError(error.message); }
+              }} />}
+            {photoEditorOpen ? <>
+              <ProfilePhotoEditor file={photoDraft} busy={photoSaving} loading={photoLoading}
+                hasPhoto={Boolean(profile.avatar_path)} onChoose={() => photoInputRef.current?.click()}
+                onRemove={() => changePhoto(null)} onSave={crop => { if (photoDraft) void changePhoto(photoDraft, crop); }} onCancel={cancelPhotoEditor} />
+              {photoError && <div className={styles.errorMessage} role="alert">{photoError}</div>}
+            </> : panel === 'authenticator' ? <MfaPage embedded onVerified={onClose} onBusyChange={setMfaBusy} /> : panel === 'password' ? (
               <>
                 <h3 className={styles.sectionTitle}>Change password</h3>
                 <form className={styles.passwordForm} method="post" autoComplete="on" aria-label="Change Transportation password" onSubmit={handlePasswordSave}>
@@ -262,38 +322,23 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
             <section className={styles.photoSection} aria-label="Profile photo">
               <ProfileAvatar profile={profile} className={styles.photoPreview} />
               <div className={styles.photoContent}>
-                <span className={styles.photoLabel}>Profile photo</span>
+                <span className={styles.profileName}>{profile.full_name || 'Your profile'}</span>
+                <span className={styles.profileRole}>{formatRoleLabel(profile.role)}</span>
                 {mode === 'edit' && <>
-                  <input ref={photoInputRef} type="file" accept={PROFILE_PHOTO_ACCEPT} hidden
-                    aria-label="Choose profile photo" disabled={saving || photoSaving || Boolean(photoDraft) || Boolean(profileError) || !profile.id}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = '';
-                      if (!file) return;
-                      setPhotoError(''); setPhotoMessage('');
-                      try { validateProfilePhoto(file); setPhotoDraft(file); }
-                      catch (error) { setPhotoError(error.message); }
-                    }} />
                   <div className={styles.photoActions}>
-                    <button className={styles.photoButton} type="button" onClick={() => photoInputRef.current?.click()}
+                    <button ref={photoTriggerRef} className={styles.photoButton} type="button" onClick={() => void openPhotoEditor()}
                       disabled={saving || photoSaving || Boolean(photoDraft) || Boolean(profileError) || !profile.id}>
                       <Camera size={15} aria-hidden="true" />
-                      {photoAction === 'upload' ? 'Uploading…' : profile.avatar_path ? 'Change photo' : 'Upload photo'}
+                      {profile.avatar_path ? 'Edit photo' : 'Add photo'}
                     </button>
-                    {profile.avatar_path && <button className={styles.photoRemove} type="button" onClick={() => changePhoto(null)}
-                      disabled={saving || photoSaving || Boolean(photoDraft) || Boolean(profileError)}>
-                      {photoAction === 'remove' ? 'Removing…' : 'Remove'}
-                    </button>}
                   </div>
-                  <p className={styles.photoHint}>JPG, PNG, or WebP · Up to 5 MB.</p>
                 </>}
               </div>
             </section>
-            {photoDraft && <ProfilePhotoEditor file={photoDraft} busy={photoSaving}
-              onSave={crop => changePhoto(photoDraft, crop)} onCancel={() => { setPhotoDraft(null); setPhotoError(''); }} />}
             {photoError && <div className={styles.errorMessage} role="alert">{photoError}</div>}
             {photoMessage && <p className={styles.photoStatus} role="status">{photoMessage}</p>}
 
+            <h3 className={styles.sectionTitle}>Personal details</h3>
             <label className={styles.label} htmlFor="profile-full-name">Full name</label>
             <input 
               id="profile-full-name" type="text"
@@ -308,15 +353,14 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
             <input id="profile-email" type="email" className={styles.input} value={profile.email}
               readOnly placeholder="Email unavailable" title={profile.email} />
 
-            <label className={styles.label} htmlFor="profile-role">Role</label>
-            <input id="profile-role" type="text" className={styles.input} value={profileError ? 'Unavailable' : formatRoleLabel(profile.role)} disabled />
+            <div className={styles.roleRow}><span>Role</span><span className={styles.rolePill}>{profileError ? 'Unavailable' : formatRoleLabel(profile.role)}</span></div>
 
             {/* Access Level Display Area */}
             {!profileError && <div className={styles.accessBadge}>
                 <MapPin size={16} />
                 <div>
                     <strong>{access.level}</strong>
-                    <div style={{ fontSize: '12px', opacity: 0.8 }}>{access.detail}</div>
+                    <div className={styles.accessDetail}>{access.detail}</div>
                 </div>
             </div>}
 
