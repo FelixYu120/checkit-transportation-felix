@@ -1,0 +1,20 @@
+# Local code graph exclusions
+.env
+.env.*
+*.env
+*.env.*
+*.pem
+*.p12
+*.pfx
+*.key
+*.jks
+*.keystore
+.venv*/
+venv/
+node_modules/
+Pods/
+.expo/
+.pio/
+.langgraph_api/
+.gradle/
+DerivedData/
