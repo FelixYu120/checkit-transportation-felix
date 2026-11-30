@@ -22,7 +22,7 @@ const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^
   else if (specifier === '../authentication/MfaPage.jsx') target = asModule(`import React, {useEffect} from ${JSON.stringify(reactUrl)}; export default function MfaFixture(props) { useEffect(()=>{globalThis.__profilePhotoTest.mfa=props;},[props]); return React.createElement('section', {'data-mfa-embedded':String(props.embedded)}, 'Authenticator settings'); }`);
   else if (specifier === './ProfileAvatar') target = avatarUrl;
   else if (specifier === './ProfilePhotoEditor') target = asModule(`import React from ${JSON.stringify(reactUrl)};
-    export default function Editor({file,onSave,onCancel,onChoose,onRemove,hasPhoto,loading,busy}) {return React.createElement('section',{'aria-label':'Adjust profile photo','data-source':file?.name||''},
+    export default function Editor({file,onSave,onCancel,onChoose,onRemove,hasPhoto,loading,busy,isSavedPhoto}) {return React.createElement('section',{'aria-label':'Adjust profile photo','data-source':file?.name||'','data-saved-photo':String(isSavedPhoto)},
       React.createElement('button',{type:'button',disabled:busy,onClick:onChoose},'Change photo'),
       hasPhoto&&React.createElement('button',{type:'button',className:'photoRemove',disabled:busy,onClick:onRemove},'Remove'),
       React.createElement('button',{type:'button',disabled:busy||loading||!file,onClick:()=>onSave({zoom:2,offsetX:0.25,offsetY:0.75})},'Save photo'),
@@ -115,6 +115,7 @@ test('Edit photo opens the saved image in the same dialog and saves its new crop
   assert.equal(document.querySelector('#profile-settings-title').textContent,'Edit photo');
   assert.deepEqual(fixture.photoLoads,['owner']);
   assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.source,'profile-photo.webp');
+  assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.savedPhoto,'true');
   assert.deepEqual(fixture.calls,[]);
   assert.ok(editorButton('Change photo'));
   await act(async()=>editorButton('Save photo').click());
@@ -122,6 +123,20 @@ test('Edit photo opens the saved image in the same dialog and saves its new crop
   assert.deepEqual(fixture.crops,[{zoom:2,offsetX:0.25,offsetY:0.75}]);
   assert.equal(document.querySelector('.photoPreview img').src,'https://photos.example/new.webp');
   assert.equal(document.querySelector('#profile-settings-title').textContent,'Profile & security');
+});
+
+
+test('choosing a replacement switches framing and reopening restores the saved avatar frame', async () => {
+  await mount();
+  await editCurrentPhoto();
+  assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.savedPhoto, 'true');
+  await choosePhoto({ confirm: false });
+  assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.savedPhoto, 'false');
+  await act(async () => editorButton('Cancel').click());
+  await editCurrentPhoto();
+  assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.savedPhoto, 'true');
+  assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.source, 'profile-photo.webp');
+  assert.deepEqual(fixture.calls, []);
 });
 
 test('canceling the current photo editor retains the saved photo and unsaved profile name', async () => {
@@ -146,6 +161,7 @@ test('a late download cannot replace a newly chosen image', async () => {
     const file=await choosePhoto({confirm:false});
     await act(async()=>release());
     assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.source,'my-photo.png');
+    assert.equal(document.querySelector('[aria-label="Adjust profile photo"]').dataset.savedPhoto,'false');
     await act(async()=>editorButton('Save photo').click());
     assert.deepEqual(fixture.calls,[file]);
   } finally {release();}

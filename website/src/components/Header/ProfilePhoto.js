@@ -16,10 +16,10 @@ export function validateProfilePhoto(file) {
   }
 }
 
-export function getProfilePhotoCrop(width, height, { zoom = 1, offsetX = 0.5, offsetY = 0.5 } = {}) {
+export function getProfilePhotoCrop(width, height, { zoom = 1, offsetX = 0.5, offsetY = 0.5, frameRatio = 1 } = {}) {
   if (!(width > 0) || !(height > 0)) throw new Error('Empty image');
   const normalized = (value, fallback, min, max) => Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
-  const size = Math.min(width, height) / normalized(zoom, 1, 1, 3);
+  const size = Math.min(width, height) * normalized(frameRatio, 1, 0.2, 1) / normalized(zoom, 1, 1, 3);
   return {
     x: (width - size) * normalized(offsetX, 0.5, 0, 1),
     y: (height - size) * normalized(offsetY, 0.5, 0, 1),

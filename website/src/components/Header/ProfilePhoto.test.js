@@ -144,9 +144,11 @@ test('browser preprocessing crops to a square WebP and releases its temporary UR
     assert.deepEqual(revoked, ['blob:temporary-photo']);
     await prepareProfilePhoto(file, { zoom: 2, offsetX: 1, offsetY: 0 });
     assert.deepEqual(draws[1].slice(1), [500, 0, 300, 300, 0, 0, 512, 512]);
+    await prepareProfilePhoto(file, { zoom: 1, offsetX: 0.5, offsetY: 0.5, frameRatio: 0.8 });
+    assert.deepEqual(draws[2].slice(1), [160, 60, 480, 480, 0, 0, 512, 512], 'the saved square matches the circular guide on the full-image preview');
     globalThis.Image = class { async decode() { throw new Error('Corrupt'); } };
     await assert.rejects(prepareProfilePhoto(file), /could not be opened/);
-    assert.equal(revoked.length, 3);
+    assert.equal(revoked.length, 4);
   } finally {
     globalThis.Image = original.Image; globalThis.document = original.document;
     URL.createObjectURL = original.create; URL.revokeObjectURL = original.revoke;
@@ -158,6 +160,17 @@ test('crop geometry preserves a square and clamps zoom and position inside the s
   const edge=getProfilePhotoCrop(600, 900, {zoom:50,offsetX:-1,offsetY:2});
   assert.deepEqual(edge, {x:0,y:700,size:200});
   assert.deepEqual(getProfilePhotoCrop(800,600,{zoom:NaN,offsetX:NaN,offsetY:NaN}), {x:100,y:0,size:600});
+});
+
+test('the full-image frame leaves room to reposition square, portrait and landscape photos without automatic zoom', () => {
+  for (const [width,height] of [[512,512],[600,900],[1200,800]]) {
+    for (const offsetX of [0,0.5,1]) {
+      const crop=getProfilePhotoCrop(width,height,{zoom:1,offsetX,offsetY:0.5,frameRatio:0.8});
+      assert.equal(crop.size,Math.min(width,height)*0.8);
+      assert.ok(crop.x>=0 && crop.x+crop.size<=width);
+      assert.ok(crop.y>=0 && crop.y+crop.size<=height);
+    }
+  }
 });
 
 test('upload passes the selected crop to preprocessing before storing the picture', async () => {

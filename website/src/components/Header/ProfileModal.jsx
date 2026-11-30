@@ -42,6 +42,7 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
   const [photoError, setPhotoError] = useState('');
   const [photoMessage, setPhotoMessage] = useState('');
   const [photoDraft, setPhotoDraft] = useState(null);
+  const [editingSavedPhoto, setEditingSavedPhoto] = useState(false);
   const photoSaving = Boolean(photoAction);
   const [passwordState, setPasswordState] = useState({
     message: '',
@@ -98,6 +99,7 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
     if (saving || photoSaving || !profile.id || profileError || mode !== 'edit') return;
     const request = ++photoLoadRef.current.version;
     setPhotoEditorOpen(true);
+    setEditingSavedPhoto(false);
     setPhotoDraft(null);
     setPhotoError('');
     setPhotoMessage('');
@@ -105,7 +107,10 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
     if (!profile.avatar_path) return;
     try {
       const file = await loadMyProfilePhoto(supabase, profile);
-      if (request === photoLoadRef.current.version) setPhotoDraft(file);
+      if (request === photoLoadRef.current.version) {
+        setEditingSavedPhoto(true);
+        setPhotoDraft(file);
+      }
     } catch {
       if (request === photoLoadRef.current.version) setPhotoError('Couldn’t open your photo. Choose another image.');
     } finally {
@@ -254,11 +259,12 @@ const ProfileModal = ({ isOpen, onClose, mode }) => {
                   ++photoLoadRef.current.version;
                   setPhotoLoading(false);
                   setPhotoError(''); setPhotoMessage('');
+                  setEditingSavedPhoto(false);
                   setPhotoDraft(file); setPhotoEditorOpen(true);
                 } catch (error) { setPhotoError(error.message); }
               }} />}
             {photoEditorOpen ? <>
-              <ProfilePhotoEditor file={photoDraft} busy={photoSaving} loading={photoLoading}
+              <ProfilePhotoEditor file={photoDraft} isSavedPhoto={editingSavedPhoto} busy={photoSaving} loading={photoLoading}
                 hasPhoto={Boolean(profile.avatar_path)} onChoose={() => photoInputRef.current?.click()}
                 onRemove={() => changePhoto(null)} onSave={crop => { if (photoDraft) void changePhoto(photoDraft, crop); }} onCancel={cancelPhotoEditor} />
               {photoError && <div className={styles.errorMessage} role="alert">{photoError}</div>}

@@ -10,7 +10,7 @@ const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://example.te
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 const fixture = globalThis.__authFormTest = {};
 const account = { id: 'signed-in-user', email: 'user@example.test' };
-const reset = () => Object.assign(fixture, { listeners: new Set(), signupFlow: false, logoutEvents: false, logoutGate: null, onPasswordUpdate: null, navigationOptions: [], failure: null, profileError: null, profileResult: null, setupStatus: {eligible:true,user_id:account.id,remaining_seconds:900}, resetStatus: {eligible:true,user_id:account.id,remaining_seconds:900}, gate: null, sessionError: null, logoutError: null, calls: [], sessionCallback: null, navigations: [], logins: [], resetMfaFactors: [], signupMfaFactors: [], signupEnrollError:null, signupEnrollGate:null, mfaFailure:null, initialSession: { user: account }, inviteProfile: { role: 'viewer', assigned_institute: 'fixture-institution' }, loginSession: { access_token: 'fixture-access-token', user: account } });
+const reset = () => Object.assign(fixture, { listeners: new Set(), signupFlow: false, logoutEvents: false, logoutGate: null, onPasswordUpdate: null, navigationOptions: [], failure: null, loginError: null, profileError: null, profileResult: null, setupStatus: {eligible:true,user_id:account.id,remaining_seconds:900}, resetStatus: {eligible:true,user_id:account.id,remaining_seconds:900}, gate: null, sessionError: null, logoutError: null, calls: [], sessionCallback: null, navigations: [], logins: [], resetMfaFactors: [], signupMfaFactors: [], signupEnrollError:null, signupEnrollGate:null, mfaFailure:null, initialSession: { user: account }, inviteProfile: { role: 'viewer', assigned_institute: 'fixture-institution' }, loginSession: { access_token: 'fixture-access-token', user: account } });
 reset();
 fixture.client = {
   rpc: async name => { assert.ok(['invitation_setup_status','password_reset_status','mfa_access_status'].includes(name)); return {data:name==='mfa_access_status'?{user_id:account.id,ready:false,required:fixture.signupMfaFactors.some(f=>f.status==='verified'),enrolled:fixture.signupMfaFactors.some(f=>f.status==='verified'),verified:false}:name==='password_reset_status'?fixture.resetStatus:fixture.setupStatus,error:null}; },
@@ -33,7 +33,7 @@ fixture.client = {
       if(fixture.logoutGate)await fixture.logoutGate;
       return {error:fixture.logoutError};
     },
-    async signInWithPassword(input) { fixture.calls.push({ action: 'login', input }); if (fixture.failure) throw fixture.failure; return { data: { session: fixture.loginSession }, error: null }; },
+    async signInWithPassword(input) { fixture.calls.push({ action: 'login', input }); if (fixture.failure) throw fixture.failure; return { data: { session: fixture.loginSession }, error: fixture.loginError }; },
     async updateUser(input) { fixture.calls.push({ action: 'password', input }); if (fixture.failure) throw fixture.failure; if (fixture.onPasswordUpdate) await fixture.onPasswordUpdate(); return { data: { user: account }, error: null }; },
     async resetPasswordForEmail(email, options) { fixture.calls.push({ action: 'reset', email, options }); if (fixture.failure) throw fixture.failure; return { error: null }; },
     mfa:{listFactors:async()=>({data:{totp:[...fixture.resetMfaFactors,...fixture.signupMfaFactors],all:[...fixture.resetMfaFactors,...fixture.signupMfaFactors]}}),
@@ -72,6 +72,7 @@ async function loadComponent(name) {
       export const finishPasswordSetup=(client,redirect)=>finish(client,redirect||(()=>globalThis.__authFormTest.navigations.push('/login')));
       export const leavePortal=(client,redirect)=>leave(client,redirect||(()=>globalThis.__authFormTest.navigations.push('/login')));`);
     else if (specifier === './authRedirect.js') target = new URL('./authRedirect.js', import.meta.url).href;
+    else if (specifier === './passwordCooldown.js') target = new URL('./passwordCooldown.js', import.meta.url).href;
     else if (specifier === './signOut.js') target = new URL('./signOut.js', import.meta.url).href;
     else if (specifier === './ProfileModal' || specifier === './ProfileAvatar') target = asModule('export default function ProfileFixture(){ return null; }');
     else if (specifier === './ProfileData.js') target = asModule('export const fetchCurrentProfile=async()=>({profile:{id:"signed-in-user",full_name:"Example User"}});');
@@ -775,4 +776,74 @@ test('leaving signup clears QR secrets and permits canceling unfinished setup af
  await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pagehide',{persisted:true})));
  assert.equal(document.querySelector('.mfaQr'),null);assert.equal(document.body.textContent.includes('SYNTHETICSEED'),false);
  await clickButton('Cancel');await submit();assert.deepEqual(fixture.navigations,['/login']);
+});
+
+
+test('a server password cooldown prevents retries, counts down and automatically enables sign-in', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1800000000000 });
+  await mount(Login);
+  await enter('input[type="email"]', 'user@example.test');
+  await enter('input[type="password"]', 'wrong-password');
+  fixture.loginError = { code: 'invalid_credentials', message: 'Too many failed sign-in attempts. Try again in 900 seconds.' };
+  await submit();
+  const button = document.querySelector('button[type="submit"]');
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, 'Try again in 15:00');
+  assert.match(document.querySelector('[role="alert"]').textContent, /Too many failed/);
+  await submit();
+  assert.equal(fixture.calls.filter(call => call.action === 'login').length, 1);
+  await act(async () => t.mock.timers.tick(899000));
+  assert.equal(button.textContent, 'Try again in 0:01');
+  await act(async () => t.mock.timers.tick(1000));
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, 'Sign in');
+  assert.equal(document.querySelector('[role="alert"]'), null);
+  fixture.loginError = null;
+  await enter('input[type="password"]', 'correct-password');
+  await submit();
+  assert.deepEqual(fixture.navigations, ['/map']);
+});
+
+test('a password cooldown applies to the normalized email and permits a different account', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1800000000000 });
+  await mount(Login);
+  await enter('input[type="email"]', 'User@Example.test');
+  await enter('input[type="password"]', 'wrong-password');
+  fixture.loginError = { message: 'Too many failed sign-in attempts. Try again in 30 seconds.' };
+  await submit();
+  await enter('input[type="email"]', 'user@example.test');
+  assert.equal(document.querySelector('button[type="submit"]').disabled, true);
+  await enter('input[type="email"]', 'different@example.test');
+  assert.equal(document.querySelector('button[type="submit"]').disabled, false);
+  fixture.loginError = null;
+  await submit();
+  assert.deepEqual(fixture.navigations, ['/map']);
+});
+
+test('reopening the login form still respects a cooldown reported by the server', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1800000000000 });
+  await mount(Login);
+  await enter('input[type="email"]', 'user@example.test');
+  await enter('input[type="password"]', 'wrong-password');
+  fixture.loginError = { message: 'Too many failed sign-in attempts. Try again in 900 seconds.' };
+  await submit();
+  await act(async () => root.unmount());
+  root = null;
+  await mount(Login);
+  fixture.loginError = { message: 'Too many failed sign-in attempts. Try again in 800 seconds.' };
+  await enter('input[type="email"]', 'user@example.test');
+  await enter('input[type="password"]', 'correct-password');
+  await submit();
+  assert.equal(document.querySelector('button[type="submit"]').textContent, 'Try again in 13:20');
+  assert.deepEqual(fixture.navigations, []);
+});
+
+test('network failures do not start a password lockout', async () => {
+  await mount(Login);
+  await enter('input[type="email"]', 'user@example.test');
+  await enter('input[type="password"]', 'correct-password');
+  fixture.failure = new Error('Connection lost');
+  await submit();
+  assert.equal(document.querySelector('button[type="submit"]').disabled, false);
+  assert.match(document.querySelector('[role="alert"]').textContent, /Connection lost/);
 });

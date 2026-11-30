@@ -5,6 +5,7 @@ import styles from './LoginPage.module.css';
 import { EMAIL_LINK_MESSAGES } from './authRedirect.js';
 import supabase from '../helper/SupabaseClients'; 
 import { LOCAL_SIGN_OUT_MESSAGE } from './signOut.js';
+import { passwordCooldownUntil, formatPasswordCooldown } from './passwordCooldown.js';
 
 const AUTOFILL_PREFIX = 'checkit-transportation';
 
@@ -17,11 +18,17 @@ const parseAutofillUsername = (value) => {
 function Login({ setIsLoggedIn }) {
     const navigate = useNavigate();
     const formRef = useRef(null);
+    const submitting = useRef(false);
     
     const [email, setEmail] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const [errorMessage, setErrorMessage] = useState(() => EMAIL_LINK_MESSAGES[new URLSearchParams(window.location.search).get('notice')] || '');
     const [loading, setLoading] = useState(false);
+    const [cooldown, setCooldown] = useState(null);
+    const [now, setNow] = useState(Date.now);
+    const cooldownSeconds = cooldown?.email === parseAutofillUsername(email).toLowerCase()
+        ? Math.max(0, Math.ceil((cooldown.until - now) / 1000)) : 0;
+    const displayError = cooldownSeconds > 0 ? 'Too many failed sign-in attempts. Please wait before trying again.' : errorMessage;
     const locallySignedOut = new URLSearchParams(window.location.search).get('signedOut') === 'local';
 
     useEffect(() => {
@@ -53,6 +60,16 @@ function Login({ setIsLoggedIn }) {
         };
     }, []);
 
+    useEffect(() => {
+        if (!cooldown) return;
+        const timer = setInterval(() => {
+            const time = Date.now();
+            setNow(time);
+            if (time >= cooldown.until) setCooldown(null);
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [cooldown]);
+
     const togglePasswordVisibility = (event) => {
         // Preserve values filled by a password manager without React input events.
         const fields = event.currentTarget.form?.elements;
@@ -62,7 +79,7 @@ function Login({ setIsLoggedIn }) {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (loading) return;
+        if (submitting.current) return;
         setErrorMessage('');
 
         if (!supabase) {
@@ -79,7 +96,20 @@ function Login({ setIsLoggedIn }) {
             return;
         }
         setEmail(loginEmail);
+        const identity = loginEmail.toLowerCase();
+        if (cooldown?.email === identity && cooldown.until > Date.now()) return;
 
+        const showSignInError = error => {
+            const time = Date.now();
+            const until = passwordCooldownUntil(error, time);
+            if (until) {
+                setNow(time);
+                setCooldown({ email: identity, until });
+            } else {
+                setErrorMessage(error?.message || 'Something went wrong. Please try again.');
+            }
+        };
+        submitting.current = true;
         setLoading(true);
 
         try {
@@ -90,18 +120,20 @@ function Login({ setIsLoggedIn }) {
             });
 
             if (error) {
-                setErrorMessage(error.message);
+                showSignInError(error);
             } else if (!data?.session?.access_token || !data?.session?.user?.id) {
                 setErrorMessage('Sign-in could not be confirmed. Please try again.');
             } else {
+                setCooldown(null);
                 // Success! Log the user in and route them to the app
                 setIsLoggedIn?.(true);
                 navigate('/map');
                 return;
             }
         } catch (err) {
-            setErrorMessage(err?.message || 'Something went wrong. Please try again.');
+            showSignInError(err);
         } finally {
+            submitting.current = false;
             setLoading(false);
         }
     };
@@ -119,7 +151,7 @@ function Login({ setIsLoggedIn }) {
 
                 {locallySignedOut && <div className={styles.successMessage} role="status">{LOCAL_SIGN_OUT_MESSAGE}</div>}
 
-                {errorMessage && <div id="login-error" className={styles.errorMessage} role="alert">{errorMessage}</div>}
+                {displayError && <div id="login-error" className={styles.errorMessage} role="alert">{displayError}</div>}
 
                 <form
                     ref={formRef}
@@ -131,7 +163,7 @@ function Login({ setIsLoggedIn }) {
                     autoComplete="on"
                     aria-label="Sign in to Transportation"
                     aria-busy={loading}
-                    aria-describedby={errorMessage ? 'login-error' : undefined}
+                    aria-describedby={displayError ? 'login-error' : undefined}
                     onSubmit={handleSubmit}
                 >
                     <div className={styles.fieldGroup}>
@@ -177,8 +209,8 @@ function Login({ setIsLoggedIn }) {
                             </button>
                         </div>
                     </div>
-                    <button type="submit" className={styles.submitButton} disabled={loading}>
-                        {loading ? 'Signing in…' : 'Sign in'}
+                    <button type="submit" className={styles.submitButton} disabled={loading || cooldownSeconds > 0}>
+                        {loading ? 'Signing in…' : cooldownSeconds > 0 ? `Try again in ${formatPasswordCooldown(cooldownSeconds)}` : 'Sign in'}
                     </button>
                 </form>
                 <a className={styles.backLink} href="https://checkit.dev">Back to CheckIt</a>

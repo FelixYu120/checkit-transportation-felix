@@ -53,16 +53,16 @@
 .photoHint { margin: 0; color: #63756b; font-size: 11px; line-height: 1.5; }
 .photoStatus { margin: 0 0 6px; color: #34524d; font-size: 12px; }
 .photoEditor { display: grid; justify-items: center; gap: 18px; padding-top: 8px; }
-.cropPreview { position: relative; width: min(100%,264px); aspect-ratio: 1; overflow: hidden; box-sizing: border-box; border-radius: 50%; background: #eaf0eb; cursor: grab; touch-action: none; user-select: none; box-shadow: 0 0 0 7px #f1f5f1, 0 0 0 8px #e0e9e2; }
-.cropPreview::after { content: ''; position: absolute; inset: 0; z-index: 1; border: 2px solid rgba(255,255,255,.7); border-radius: inherit; pointer-events: none; }
+.cropPreview { position: relative; width: var(--crop-width,360px); max-width: 100%; overflow: hidden; box-sizing: border-box; border-radius: 12px; background: #19241f; cursor: grab; touch-action: none; user-select: none; }
 .cropPreview:active { cursor: grabbing; }
 .cropPreview img { position: absolute; max-width: none; pointer-events: none; user-select: none; }
-.cropPreview:focus-visible { outline: 2px solid #34524d; outline-offset: 10px; }
+.cropGuide { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); border: 2px solid rgba(255,255,255,.95); border-radius: 50%; box-sizing: border-box; box-shadow: 0 0 0 1000px rgba(7,15,11,.58); pointer-events: none; }
+.cropPreview:focus-visible { outline: 2px solid #34524d; outline-offset: 4px; }
 .photoEmpty, .photoEditor > .photoHint[role='status'] { display: grid; place-items: center; width: min(100%,264px); aspect-ratio: 1; border: 1px dashed #cddbd1; border-radius: 50%; background: #f6f9f6; color: #8ba191; box-sizing: border-box; }
 .photoEditor > .photoHint[role='status'] { color: #63756b; }
-.zoomControl { display: flex; align-items: center; gap: 14px; width: 100%; max-width: 360px; padding: 12px 14px; border-radius: 10px; background: #f5f8f5; box-sizing: border-box; color: #63756b; font-size: 11px; }
+.zoomControl { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 360px; padding: 12px 14px; border-radius: 10px; background: #f5f8f5; box-sizing: border-box; color: #63756b; font-size: 11px; }
 .zoomControl input { flex: 1; min-width: 0; accent-color: #34524d; }
-.zoomControl output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.zoomControl output { min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
 .photoSourceActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; width: 100%; }
 .photoSourceActions .photoHint { flex-basis: 100%; text-align: center; }
 .cropActions { display: flex; justify-content: flex-end; gap: 8px; width: 100%; margin-top: 4px; padding-top: 20px; border-top: 1px solid #e6ece7; }
@@ -81,5 +81,6 @@
   .photoSection { gap: 16px; }
   .photoPreview { width: 72px; height: 72px; font-size: 23px; }
   .profileName { font-size: 20px; }
-  .cropPreview, .photoEmpty, .photoEditor > .photoHint[role='status'] { width: min(100%,224px); }
+  .cropPreview { width: calc(var(--crop-width,360px) * .8); }
+  .photoEmpty, .photoEditor > .photoHint[role='status'] { width: min(100%,224px); }
 }
