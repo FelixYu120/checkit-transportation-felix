@@ -37,6 +37,10 @@ grant select,insert,update,delete on public.mfa_test_data,public.profile to auth
 
 \i :mfa_file
 \i :team_access_file
+create function public.queue_ota_update() returns void language plpgsql as $$ begin insert into public.mfa_test_data values(99,'queued'); end $$;
+revoke all on function public.queue_ota_update() from public,anon;
+grant execute on function public.queue_ota_update() to authenticated;
+\i :endpoint_file
 
 insert into auth.users(id,encrypted_password) values('00000000-0000-0000-0000-000000000001','admin-hash'),('00000000-0000-0000-0000-000000000002','viewer-hash');
 insert into public.profile(id,role,assigned_institute) values('00000000-0000-0000-0000-000000000001','checkit_admin','ucsd'),('00000000-0000-0000-0000-000000000002','viewer','ucsd');
@@ -165,5 +169,45 @@ select pg_temp.assert_true(not has_table_privilege('authenticated','checkit_acco
 reset role;
 delete from auth.users where id='00000000-0000-0000-0000-000000000005';
 select pg_temp.assert_true(not exists(select 1 from checkit_accounts_private.member_password_signins where user_id='00000000-0000-0000-0000-000000000005'),'Account removal clears first-login records');
+
+-- A link session has an Auth identity but no authority to use private endpoints.
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+update checkit_accounts_private.mfa_policy set enforce_admins=false where singleton;
+insert into auth.users(id,encrypted_password,invited_at) values('00000000-0000-0000-0000-000000000099','',clock_timestamp());
+insert into public.profile(id,role,assigned_institute) values('00000000-0000-0000-0000-000000000099','admin','ucsd');
+update auth.users set encrypted_password='provider-seed' where id='00000000-0000-0000-0000-000000000099';
+update auth.users set email_confirmed_at=clock_timestamp() where id='00000000-0000-0000-0000-000000000099';
+insert into auth.sessions(id,user_id) values('00000000-0000-0000-0000-000000000099','00000000-0000-0000-0000-000000000099');
+insert into auth.mfa_amr_claims values('00000000-0000-0000-0000-000000000099','otp');
+select pg_temp.identify('00000000-0000-0000-0000-000000000099','00000000-0000-0000-0000-000000000099');
+set role authenticated;
+select pg_temp.assert_true(not public.portal_account_ready(),'An invitation is not a password login');
+select pg_temp.assert_true((select count(*)=0 from public.mfa_test_data),'An invitation without MFA cannot read private data');
+select pg_temp.denied($q$select public.require_mfa()$q$);
+select pg_temp.denied($q$select public.queue_ota_update()$q$);
+select set_config('request.path','/rpc/privileged_operation',true);
+select pg_temp.denied($q$select public.checkit_mfa_pre_request()$q$);
+select set_config('request.path','/profile',true);select set_config('request.method','PATCH',true);
+select public.checkit_mfa_pre_request();
+update public.profile set full_name='Invited Admin' where id=auth.uid();
+select pg_temp.denied($q$update public.profile set role='checkit_admin' where id=auth.uid()$q$);
+reset role;
+update auth.users set encrypted_password='chosen-password' where id='00000000-0000-0000-0000-000000000099';
+set role authenticated;
+select pg_temp.assert_true((select count(*)=0 from public.mfa_test_data),'Saving a password does not authorize the old invitation session');
+reset role;
+insert into auth.sessions(id,user_id) values('00000000-0000-0000-0000-000000000098','00000000-0000-0000-0000-000000000099');
+insert into auth.mfa_amr_claims values('00000000-0000-0000-0000-000000000098','password');
+select pg_temp.identify('00000000-0000-0000-0000-000000000099','00000000-0000-0000-0000-000000000098');
+set role authenticated;
+select pg_temp.assert_true((select count(*)=1 from public.mfa_test_data),'A completed password sign-in retains authorized access');
+reset role;
+delete from auth.sessions where id='00000000-0000-0000-0000-000000000098';
+set role authenticated;
+select pg_temp.assert_true((select count(*)=0 from public.mfa_test_data),'A revoked session cannot keep reading with an unexpired JWT');
+select pg_temp.denied($q$select public.require_mfa()$q$);
+select pg_temp.denied($q$select public.queue_ota_update()$q$);
+reset role;
+
 rollback;
 \echo MFA security checks passed.

@@ -182,7 +182,9 @@ export default async function handler(req, res) {
     }
 
     const currentUser = await callSupabase("/auth/v1/user", { token: accessToken });
-    await callSupabase("/rest/v1/rpc/require_mfa", {method:"POST", token:accessToken, body:{}});
+    if (await callSupabase("/rest/v1/rpc/portal_account_ready", {method:"POST", token:accessToken, body:{}}) !== true) {
+      return res.status(403).json({ error: "Complete sign-in before inviting team members." });
+    }
     const currentProfile = currentUser?.id ? await getProfileById(currentUser.id) : null;
     const currentRole = normalizeRole(currentProfile?.role);
     const isCheckItAdmin = currentRole === "checkit_admin";

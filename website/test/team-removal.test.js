@@ -6,12 +6,13 @@ const actor = '00000000-0000-0000-0000-000000000001';
 const member = '00000000-0000-0000-0000-000000000002';
 const response = () => ({ statusCode:200, headers:{}, setHeader(k,v){this.headers[k]=v;}, status(v){this.statusCode=v;return this;},json(v){this.payload=v;return this;},end(){return this;} });
 const request = (body={memberId:member}, token='verified-token') => ({method:'POST',headers:token?{authorization:`Bearer ${token}`}:{},body});
-const setup = ({files=[],failAt='',confirmation=true}={}) => {
+const setup = ({files=[],failAt='',confirmation=true,ready=true}={}) => {
   const calls=[];
   return {calls,handler:createTeamRemovalHandler(async(path,options={})=>{
     calls.push({path,...options});
     if(path===failAt) throw Object.assign(new Error('Denied or unavailable'),{status:403});
     if(path==='/auth/v1/user') return {id:actor};
+    if(path==='/rest/v1/rpc/portal_account_ready') return ready;
     if(path.endsWith('prepare_team_account_removal')) return {target_id:member,personal_objects:files};
     if(path.endsWith('finish_team_account_removal')) return confirmation;
     return [];
@@ -67,6 +68,12 @@ test('an unconfirmed finalization or unexpected company file cannot report succe
 
 
 test('MFA failure cannot start removal or delete personal files',async()=>{
- const {handler,calls}=setup({failAt:'/rest/v1/rpc/require_mfa'});const res=response();await handler(request(),res);
+ const {handler,calls}=setup({failAt:'/rest/v1/rpc/portal_account_ready'});const res=response();await handler(request(),res);
  assert.equal(res.statusCode,403);assert.equal(calls.length,2);assert.equal(calls.some(c=>c.path.includes('prepare_team')||c.path.includes('/storage/')),false);
+});
+
+for (const ready of [false,null,{},'true']) test(`incomplete sign-in ${JSON.stringify(ready)} cannot remove accounts or files`,async()=>{
+ const {handler,calls}=setup({ready});const res=response();await handler(request(),res);
+ assert.equal(res.statusCode,403);assert.equal(calls.length,2);
+ assert.equal(calls.some(c=>c.path.includes('removal') || c.path.startsWith('/storage/')),false);
 });

@@ -1,5 +1,10 @@
 # Supabase Security
 
+The rules below describe the intended access model. The November 30 review found
+remaining Transportation legacy anonymous permissions; see
+[endpoint authorization and rollout](endpoint-authorization.md) for the current
+findings, tested changes and remaining device cutover.
+
 This is the simple security guide for the CheckIt Transportation Supabase project.
 
 This is documentation only. There is no SQL script to run from this repo right now.
