@@ -2,11 +2,11 @@ import ProfileAvatar from "../../Header/ProfileAvatar";
 import ProfileModal from "../../Header/ProfileModal";
 import { PROFILE_UPDATED_EVENT, withProfilePhotos } from "../../Header/ProfilePhoto.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Check, ChevronDown, ChevronRight, Copy, Mail, Search, Send, Trash2, UserPlus, Users, X } from "lucide-react";
+import { Camera, Check, ChevronDown, ChevronRight, Copy, Mail, MapPin, Search, Send, Trash2, UserPlus, Users, X } from "lucide-react";
 import supabase from "../../helper/SupabaseClients";
 import { fetchInstitutionTeamMembers, inviteTeamMember, removeTeamMember, updateTeamMemberRole, fetchTeamWorkspace, updateTeamMemberAccess, saveTeamRole, archiveTeamRole } from "./TeamData";
 import styles from "./TeamPage.module.css";
-import { TEAM_ROLES, parseInviteEmails, parseTeamGroups, sendInviteBatch, TEAM_PERMISSIONS, customRoleForMember, teamRoleChoices, invitationRole, validateRoleDefinition, teamInviteRoleChoices } from "./TeamManagement.js";
+import { TEAM_ROLES, parseInviteEmails, parseTeamGroups, sendInviteBatch, TEAM_PERMISSIONS, customRoleForMember, teamRoleChoices, invitationRole, validateRoleDefinition, teamInviteRoleChoices, canAssignCustomRole, memberLocationScope } from "./TeamManagement.js";
 
 const matchesSearch = (member, query) => {
   if (!query) return true;
@@ -94,8 +94,24 @@ const emptyAccess = (all = true) => ({ access_mode: all ? 'all' : 'selected', lo
 const placeKey = place => `${place.kind}:${place.id}`;
 const memberGrant = (workspace, id) => workspace?.members.find(member => member.id === id);
 const grantValue = grant => ({ access_mode: grant?.access_mode || 'all', locations: grant?.locations || [], groupsText: (grant?.groups || []).join(', ') });
+function MemberScope({ member, workspace, compact = false }) {
+  const scope = memberLocationScope(member, workspace, 'traffic');
+  if (compact) return <span className={styles.memberScope} title={[scope.summary, ...scope.locations.map(place => place.label)].join(' · ')}>
+    <MapPin size={14} aria-hidden="true" /><span>{scope.summary}{scope.locations.length > 0 && <span className={styles.scopePreview}> · {scope.locations[0].label}{scope.locations.length > 1 ? ` +${scope.locations.length - 1}` : ''}</span>}</span>
+  </span>;
+  return <section className={styles.scopeSummary} aria-label="Member location access">
+    <div className={styles.scopeSummaryHeading}><h4>Location access</h4><span className={styles.scopeCount}>{scope.summary}</span></div>
+    {scope.institution && <p className={styles.scopeInstitution}>{scope.institution}</p>}
+    {scope.locations.length > 0 && <ul className={styles.scopeList}>{scope.locations.map(place => <li key={place.key}>
+      <MapPin size={15} aria-hidden="true" /><span>{place.label}</span><span className={styles.locationKind}>{place.kind}</span>
+    </li>)}</ul>}
+  </section>;
+}
+
 function AccessFields({ value, onChange, options, instituteId, allowAll, disabled, role }) {
+  const [locationSearch, setLocationSearch] = useState('');
   const available = (options || []).filter(place => place.institute_id === instituteId);
+  const visible = available.filter(place => place.label.toLowerCase().includes(locationSearch.trim().toLowerCase()));
   const global = role === 'checkit_admin';
   return <div className={styles.accessFields}>
     <label><span>Location access</span>
@@ -108,19 +124,24 @@ function AccessFields({ value, onChange, options, instituteId, allowAll, disable
     {global && <p className={styles.fieldHint}>System admins have access across customer locations.</p>}
     {!global && value.access_mode === 'selected' && <fieldset className={styles.locationChoices} disabled={disabled}>
       <legend>Choose locations</legend>
-      {available.map(place => <label key={placeKey(place)}>
-        <input type="checkbox" checked={value.locations.some(selected => placeKey(selected) === placeKey(place))}
-          onChange={event => onChange({ ...value, locations: event.target.checked
-            ? [...value.locations, { kind: place.kind, id: place.id }]
-            : value.locations.filter(selected => placeKey(selected) !== placeKey(place)) })} />
-        <span>{place.kind === 'campus' ? 'Area' : place.kind === 'building' ? 'Building' : 'Lane'}: {place.label}</span>
-      </label>)}
-      {!available.length && <p className={styles.fieldHint}>No assignable locations are available.</p>}
+      <div className={styles.locationPickerToolbar}><label className={styles.locationSearch}><Search size={15} aria-hidden="true" />
+        <input type="search" aria-label="Search locations" value={locationSearch} placeholder="Search locations" onChange={event => setLocationSearch(event.target.value)} />
+      </label><span className={styles.selectionCount} aria-live="polite">{value.locations.length} selected</span></div>
+      <div className={styles.locationOptions}>
+        {visible.map(place => <label className={styles.locationChoice} key={placeKey(place)}>
+          <input type="checkbox" checked={value.locations.some(selected => placeKey(selected) === placeKey(place))}
+            onChange={event => onChange({ ...value, locations: event.target.checked
+              ? [...value.locations, { kind: place.kind, id: place.id }]
+              : value.locations.filter(selected => placeKey(selected) !== placeKey(place)) })} />
+          <span>{place.label}</span><span className={styles.locationKind}>{place.kind === 'campus' ? 'Area' : place.kind === 'building' ? 'Building' : 'Lane'}</span>
+        </label>)}
+        {!visible.length && <p className={styles.fieldHint}>{available.length ? 'No matching locations.' : 'No assignable locations are available.'}</p>}
+      </div>
     </fieldset>}
-    {!global && value.access_mode === 'selected' && <p className={styles.fieldHint}>Selected-location access includes dashboards. Existing saved reports require full location access.</p>}
+    {!global && value.access_mode === 'selected' && <p className={styles.fieldHint}>Existing saved reports require full location access.</p>}
     <label><span>Groups</span><input className={styles.input} aria-label="Member groups" placeholder="Library, Transportation, Facilities"
       value={value.groupsText} disabled={disabled} onChange={event => onChange({ ...value, groupsText: event.target.value })} /></label>
-    <p className={styles.fieldHint}>Separate group names with commas. Groups organize members; location access controls their data.</p>
+    <p className={styles.fieldHint}>Separate groups with commas. Groups organize members; they do not grant access.</p>
   </div>;
 }
 
@@ -335,8 +356,9 @@ const TeamPage = () => {
   const removalNameMatches = confirmationName.trim() === selectedMemberName;
   const canInviteMembers = ["checkit_admin", "admin"].includes(normalizeRole(currentUserRole));
   const canEditActiveRole = Boolean(activeMember && !activeMember.removal_pending &&
-    canManageMember(currentUserRole, currentUserId, activeMember, workspace));
+    canAssignCustomRole(normalizeRole(currentUserRole), currentUserId, activeMember, workspace));
   const canManageMembers = normalizeRole(currentUserRole) === 'checkit_admin';
+  const canManageRoles = ['admin', 'checkit_admin'].includes(normalizeRole(currentUserRole));
   const assignedInstitute = members.find(member => member.id === currentUserId)?.assigned_institute || (institutionId !== 'all' ? institutionId : '');
   const selectedInstitute = canManageMembers ? (inviteInstitution || assignedInstitute) : assignedInstitute;
   const inviteRoles = teamInviteRoleChoices(currentUserRole);
@@ -351,7 +373,7 @@ const TeamPage = () => {
   const accessChanged = JSON.stringify(accessDraft) !== JSON.stringify(grantValue(memberGrant(workspace, activeMember?.id)));
   const saveAccess = async event => {
     event.preventDefault();
-    if (accessRequest.current || roleRequestRef.current || resendRequestRef.current || !canEditActiveRole || !workspace || !accessChanged) return;
+    if (accessRequest.current || roleRequestRef.current || resendRequestRef.current || !canManageMembers || !canEditActiveRole || !workspace || !accessChanged) return;
     accessRequest.current = true; setSavingAccess(true); setAccessFeedback(null);
     const id = activeMember.id;
     try {
@@ -400,7 +422,7 @@ const TeamPage = () => {
   };
   const saveCustomRole = async event => {
     event.preventDefault();
-    if (customRoleRequest.current || !workspace || !canManageMembers) return;
+    if (customRoleRequest.current || !workspace || !canManageRoles) return;
     const existing = workspace.custom_roles.find(role => role.id === roleEditorId);
     let definition;
     try { definition = validateRoleDefinition(customRoleName, customRolePermissions); }
@@ -414,7 +436,7 @@ const TeamPage = () => {
     finally { customRoleRequest.current = false; setCustomRoleSaving(false); }
   };
   const deleteCustomRole = async () => {
-    if (customRoleRequest.current || !canManageMembers) return;
+    if (customRoleRequest.current || !canManageRoles) return;
     const role = workspace?.custom_roles?.find(entry => entry.id === roleEditorId);
     if (!role) return;
     customRoleRequest.current = true; setCustomRoleSaving(true); setCustomRoleFeedback(null);
@@ -569,7 +591,7 @@ const TeamPage = () => {
           <p>Manage your organization’s members.</p>
         </div>
         <div className={styles.headerActions}>
-          {canManageMembers && <button className={styles.manageRolesButton} type="button" disabled={!workspace} onClick={() => { openRoleEditor(); setRolesOpen(true); }}>Manage roles</button>}
+          {canManageRoles && <button className={styles.manageRolesButton} type="button" disabled={!workspace} onClick={() => { openRoleEditor(); setRolesOpen(true); }}>Manage roles</button>}
           {canInviteMembers ? (
             <button className={styles.inviteTrigger} type="button" onClick={openInviteModal} aria-label="Invite members">
               <UserPlus size={16} aria-hidden="true" />
@@ -663,9 +685,9 @@ const TeamPage = () => {
                     <span className={styles.roleBadge} data-role={normalizeRole(member.role)} title={roleLabel(member)}>{roleLabel(member)}</span>
                     {memberAccessLabel(member) && <span className={styles.invitationBadge}>{memberAccessLabel(member)}</span>}
                   </span>
-                  <span className={styles.groupBadges}>{memberGrant(workspace, member.id)?.groups?.map(group => <span key={group}>{group}</span>)}
-                    {memberGrant(workspace, member.id)?.access_mode === 'selected' && <span>Selected locations</span>}</span>
                   <span className={styles.memberEmail}>{member.email || "No email available"}</span>
+                  <MemberScope member={member} workspace={workspace} compact />
+                  <span className={styles.groupBadges}>{memberGrant(workspace, member.id)?.groups?.map(group => <span key={group}>{group}</span>)}</span>
                 </span>
                 <ChevronRight className={styles.memberDetailsArrow} size={16} aria-hidden="true" />
               </button>
@@ -685,7 +707,7 @@ const TeamPage = () => {
         </section>
       )}
 
-      {rolesOpen && canManageMembers && <dialog ref={rolesDialogRef} className={`${styles.memberModal} ${styles.rolesModal}`} aria-labelledby="team-roles-title"
+      {rolesOpen && canManageRoles && <dialog ref={rolesDialogRef} className={`${styles.memberModal} ${styles.rolesModal}`} aria-labelledby="team-roles-title"
         onCancel={event => { event.preventDefault(); if (!customRoleRequest.current) setRolesOpen(false); }}
         {...getDialogBackdropProps(() => { if (!customRoleRequest.current) setRolesOpen(false); })}>
         <div className={styles.memberDetailsHeader}>
@@ -699,12 +721,12 @@ const TeamPage = () => {
           </select></label>}
           <label><span>Role</span><select className={styles.input} aria-label="Custom role to edit" value={roleEditorId} disabled={customRoleSaving} onChange={event => openRoleEditor(event.target.value)}>
             <option value="">New role</option>
-            {workspace?.custom_roles.filter(role => role.institute_id === roleManagerInstitute).map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
+            {workspace?.custom_roles.filter(role => role.institute_id === roleManagerInstitute).map(role => <option key={role.id} value={role.id} disabled={workspace.editable_role_ids && !workspace.editable_role_ids.includes(role.id)}>{role.name}</option>)}
           </select></label>
           <label><span>Name</span><input className={styles.input} aria-label="Custom role name" value={customRoleName} maxLength={60} required disabled={customRoleSaving} onChange={event => setCustomRoleName(event.target.value)} /></label>
           <fieldset className={styles.rolePermissionChoices} disabled={customRoleSaving}>
             <legend>Permissions</legend>
-            {TEAM_PERMISSIONS.map(permission => <label key={permission.value}>
+            {TEAM_PERMISSIONS.filter(permission => !workspace?.grantable_permissions || workspace.grantable_permissions.includes(permission.value)).map(permission => <label key={permission.value}>
               <input type="checkbox" aria-label={permission.label} checked={customRolePermissions.includes(permission.value)} disabled={permission.value === 'analytics.read'}
                 onChange={event => setCustomRolePermissions(current => event.target.checked ? [...current, permission.value] : current.filter(value => value !== permission.value))} />
               <span>{permission.label}</span>
@@ -787,11 +809,14 @@ const TeamPage = () => {
               </dd>
             </div>
           </dl>
-          {canEditActiveRole && workspace && activeMember.assigned_institute && <form className={styles.memberAccessForm} onSubmit={saveAccess}>
+          <MemberScope member={activeMember} workspace={workspace} />
+          {canManageMembers && canEditActiveRole && workspace && activeMember.assigned_institute && <form className={styles.memberAccessForm} onSubmit={saveAccess}>
+            <details className={styles.scopeEditor}><summary>Edit access and groups</summary>
             <AccessFields value={accessDraft} onChange={setAccessDraft} options={workspace.locations} instituteId={activeMember.assigned_institute}
               allowAll={workspace.can_grant_all} disabled={savingAccess || savingRole || Boolean(resendingMemberId)} role={normalizeRole(activeMember.role)} />
             {accessFeedback && <p role={accessFeedback.error ? 'alert' : 'status'}>{accessFeedback.error || accessFeedback.message}</p>}
             <button type="submit" className={styles.saveAccessButton} disabled={savingAccess || savingRole || Boolean(resendingMemberId) || !accessChanged}>{savingAccess ? 'Saving…' : 'Save access'}</button>
+            </details>
           </form>}
           {canInviteMembers && <div className={styles.memberControlsStatus}>
             <TeamControlsStatus workspace={workspace} error={workspaceError} onRetry={() => setWorkspaceAttempt(value => value + 1)} />
@@ -806,7 +831,7 @@ const TeamPage = () => {
                 Edit profile
               </button>
             </div>
-          ) : canManageMember(currentUserRole, currentUserId, activeMember, workspace) || canResendInvitation(currentUserRole, currentUserId, activeMember, workspace) ? (
+          ) : canEditActiveRole || canManageMember(currentUserRole, currentUserId, activeMember, workspace) || canResendInvitation(currentUserRole, currentUserId, activeMember, workspace) ? (
             <div className={styles.memberDetailsFooter}>
               {resendFeedback?.memberId === activeMember.id ? (
                 <p className={styles.resendFeedback} role={resendFeedback.error ? "alert" : "status"}>

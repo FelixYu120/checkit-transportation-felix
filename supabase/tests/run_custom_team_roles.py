@@ -7,6 +7,7 @@ import hashlib
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--release-bundle', action='store_true')
+parser.add_argument('--admin-role-management', action='store_true')
 args = parser.parse_args()
 root = Path(__file__).resolve().parent
 
@@ -21,6 +22,10 @@ sql = (root / 'multi_institute_access.sql').read_text().split('\\i :review_file'
 for name in ['20261130010000_isolate_app_review_workspace.sql', '20261130080000_multi_institute_admin_access.sql', '20261130090000_checkit_admin_institutes.sql']:
     sql += migration(name)
 fixture, checks = (root / 'team_management.sql').read_text().split('\\i :team_migration')
+if args.admin_role_management:
+    start = fixture.index('create function public.update_team_member_role')
+    end = fixture.index('create function public.prepare_team_account_removal', start)
+    fixture = fixture[:start] + (root / 'profile_role_setter_fixture.sql').read_text() + '\n' + fixture[end:]
 sql += fixture + migration('20261130100000_team_management.sql')
 sql += checks.split("select set_config('checkit.test.ready'")[0]
 sql += """
@@ -56,7 +61,16 @@ insert into supabase_migrations.schema_migrations(version) values('2026113010000
     sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261201010000'),'Recorded source must match the exact release migration');\n"
 else:
     sql += migration('20261201010000_custom_team_roles.sql')
-sql += (root / 'custom_team_roles.sql').read_text()
+if args.admin_role_management:
+    if args.release_bundle:
+        sql += strip_transactions((root.parent.parent / 'docs/enable-admin-custom-roles.sql').read_text()) + '\n'
+        checksum = hashlib.md5((root.parent / 'migrations/20261201020000_admin_custom_role_management.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261201020000'),'Admin custom-role source must match the release migration');\n"
+    else:
+        sql += migration('20261201020000_admin_custom_role_management.sql')
+    sql += (root / 'admin_custom_roles.sql').read_text()
+else:
+    sql += (root / 'custom_team_roles.sql').read_text()
 subprocess.run([
     '/Applications/Postgres.app/Contents/Versions/latest/bin/psql', '-X', '-h',
     '/private/tmp/checkit-review-workspace-sock', '-p', '55441', '-U', 'postgres',

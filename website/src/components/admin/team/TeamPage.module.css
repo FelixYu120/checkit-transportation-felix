@@ -1457,3 +1457,77 @@
 .customRoleActions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .customRoleActions .removeFromProfileButton { margin-right: auto; }
 .manageRolesButton:focus-visible, .customRoleForm button:focus-visible { outline: 2px solid #34524d; outline-offset: 3px; }
+
+/* Teams directory: consistent controls and a distinct location summary. */
+.headerActions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 320px) auto; gap: 16px; }
+.searchField { width: 100%; }
+.memberGrid { gap: 20px; align-items: stretch; }
+.memberCard { box-sizing: border-box; align-items: start; min-height: 156px; padding: 20px; }
+.memberDetailsButton { align-items: start; }
+.memberText { gap: 8px; }
+.memberScope { display: flex; align-items: flex-start; gap: 6px; min-width: 0; color: var(--checkit-green, #34524d); font-size: .8125rem; line-height: 1.5; }
+.memberScope > svg { flex: 0 0 auto; margin-top: 2px; }
+.memberScope > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scopePreview { color: var(--checkit-muted, #63756b); }
+.groupBadges { gap: 6px; margin-top: 2px; }
+.groupBadges > span { padding: 3px 8px; border: 1px solid #e1e8e2; background: transparent; }
+.memberDetailsDialog { width: min(600px, calc(100vw - 32px)); }
+.memberDetailsHeader { padding: 24px; }
+.memberDetailsProfile { margin-inline: 24px; padding-bottom: 24px; }
+.memberDetailsFields { padding-inline: 24px; }
+.memberDetailsFields > div { padding-block: 16px; }
+.memberDetailsFields dd { min-width: 0; }
+.memberDetailsFooter { gap: 12px; padding: 20px 24px; }
+.scopeSummary { margin: 8px 24px 24px; padding: 18px; border: 1px solid var(--checkit-border, #d0dad2); border-radius: 10px; background: #f7faf7; }
+.scopeSummaryHeading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; }
+.scopeSummaryHeading h4 { margin: 0; font-size: .875rem; font-weight: 600; }
+.scopeCount { color: var(--checkit-green, #34524d); font-size: .8125rem; font-weight: 500; }
+.scopeInstitution { margin: 6px 0 0; color: var(--checkit-muted, #63756b); font-size: .8125rem; }
+.scopeList { display: grid; gap: 12px; padding: 14px 0 0; margin: 14px 0 0; border-top: 1px solid #e0e8e1; list-style: none; max-height: 240px; overflow-y: auto; }
+.scopeList li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: 10px; font-size: .8125rem; overflow-wrap: anywhere; }
+.scopeList svg { margin-top: 2px; color: var(--checkit-muted, #63756b); }
+.locationKind { flex: 0 0 auto; color: var(--checkit-muted, #63756b); font-size: .75rem; font-weight: 400; }
+.memberAccessForm { padding: 0 24px 24px; }
+.scopeEditor { border: 1px solid var(--checkit-border, #d0dad2); border-radius: 10px; padding: 16px; }
+.scopeEditor > summary { cursor: pointer; font-size: .875rem; font-weight: 500; }
+.scopeEditor[open] > summary { margin-bottom: 20px; }
+.scopeEditor > .saveAccessButton { margin-top: 20px; }
+.scopeEditor > p[role] { margin: 12px 0 0; }
+.accessFields { gap: 20px; }
+.accessFields > label { gap: 8px; }
+.locationChoices { padding: 14px; gap: 12px; max-height: none; overflow: visible; }
+.locationPickerToolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.locationSearch { display: flex !important; flex: 1 1 160px; align-items: center !important; gap: 8px; padding: 8px 10px; border: 1px solid var(--checkit-border, #d0dad2); border-radius: 7px; background: #fff; }
+.locationSearch input { width: 100%; min-width: 0; border: 0; outline: 0; margin: 0; background: transparent; color: inherit; font: inherit; }
+.locationSearch:focus-within { outline: 2px solid #34524d; outline-offset: 2px; }
+.selectionCount { color: var(--checkit-muted, #63756b); font-size: .75rem; }
+.locationOptions { display: grid; gap: 4px; max-height: 230px; overflow-y: auto; }
+.locationChoice { display: grid !important; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start !important; gap: 10px !important; padding: 9px 8px; border-radius: 6px; cursor: pointer; }
+.locationChoice:hover, .locationChoice:has(input:checked) { background: #eaf1eb; }
+.locationChoice input { width: 15px; height: 15px; margin: 2px 0 0; }
+.locationChoice > span { overflow-wrap: anywhere; }
+.customRoleForm { gap: 24px; }
+.customRoleActions { padding-top: 16px; border-top: 1px solid var(--checkit-border, #d0dad2); }
+.memberModal :is(input, select, textarea, button) { font-family: inherit; }
+.memberModal :is(input, select, textarea) { box-sizing: border-box; }
+@media (max-width: 760px) {
+  .toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .directoryHeading { grid-column: 1 / -1; }
+  .teamHeader { align-items: flex-start; flex-wrap: wrap; }
+}
+@media (max-width: 600px) {
+  .toolbar { grid-template-columns: minmax(0, 1fr); }
+  .headerActions { width: 100%; }
+  .headerActions > button { flex: 1 1 auto; }
+  .memberGrid { gap: 14px; }
+  .memberCard { padding: 16px; min-height: 144px; }
+  .scopeSummary { margin-inline: 20px; padding: 14px; }
+  .memberAccessForm { padding-inline: 20px; }
+  .memberDetailsHeader, .memberDetailsFooter { padding: 20px; }
+  .memberDetailsProfile { margin-inline: 20px; }
+  .memberDetailsFields { padding-inline: 20px; }
+  .scopeList li, .locationChoice { column-gap: 8px; }
+}
+
+.rolesModal { width: min(560px, calc(100vw - 32px)); margin: auto; padding: 0; background: var(--checkit-panel, #fbfcfa); }

@@ -6,7 +6,7 @@
 
 - Teams uses one invite form that accepts multiple emails by default, with no Bulk invite mode. Keep role descriptions out of the dialog. Use the shared app typography and consistent control spacing. Missing team-control backend functions must fail closed with a clear setup state.
 
-- Regular Admins have invite-only Teams authority: no role selector, custom-role management, member removal, or member scope/group editing. Their invitations create Admins in their own institution with server-inherited location limits. Only CheckIt/System Admins choose admin levels and manage custom roles and member scopes. Groups such as Library, Transportation and Facilities organize people and never grant access. Keep invite quotas shared across instances and bulk/single/resend paths.
+- Regular Admins can create/edit and assign reusable custom roles within their own institution and location limits. Shared roles affecting wider members or live invite plans are protected. Only CheckIt/System Admins choose Admin/System Admin levels, change member scopes/groups, or remove members. Invitations from regular Admins remain fixed Admin with server-inherited scope. Groups organize people and never grant access; keep shared invite quotas. Show named location scopes separately from groups, with searchable selection and a selected count. Keep scope editing collapsed in member profiles until requested.
 
 - Use “Locations” in the directory heading, counts, search, states, and back-arrow tooltip/accessibility label on both platforms. Do not show Occupancy or Transportation tags on cards. Internal institute IDs, routes and permissions stay unchanged.
 

@@ -1,7 +1,7 @@
 export const TEAM_ROLES = [
   { value: 'viewer', label: 'Viewer', description: 'View permitted dashboards and analytics. Cannot manage members or device settings.' },
   { value: 'field_operator', label: 'Field Operator', description: 'View analytics and use permitted operational tools within assigned locations. Cannot manage members.' },
-  { value: 'admin', label: 'Admin', description: 'Invite Admins within their institution and assigned location access. Cannot manage member roles, groups or scope.' },
+  { value: 'admin', label: 'Admin', description: 'Manage custom roles within their institution and assigned locations. Invite Admins; protected admin levels remain System Admin-only.' },
   { value: 'checkit_field_operator', label: 'CheckIt Field Operator', description: 'Use permitted CheckIt operational tools within the assigned institution and locations. Cannot invite or manage members.' },
   { value: 'checkit_admin', label: 'System Admin', description: 'Manage all roles and customer locations across institutions. Reserved for CheckIt administrators.' },
 ];
@@ -48,8 +48,9 @@ export function customRoleForMember(workspace, memberId) {
   return workspace?.custom_roles?.find(role => role.id === assignment?.custom_role_id) || null;
 }
 export function teamRoleChoices(workspace, instituteId, actorRole) {
-  if (!instituteId || actorRole !== 'checkit_admin') return [];
-  const roles = (workspace?.custom_roles || []).filter(role => role.institute_id === instituteId)
+  if (!instituteId || !['admin', 'checkit_admin'].includes(actorRole)) return [];
+  const roles = (workspace?.custom_roles || []).filter(role => role.institute_id === instituteId &&
+    (!workspace?.grantable_permissions || (role.permissions || []).every(permission => workspace.grantable_permissions.includes(permission))))
     .map(role => ({ value: `custom:${role.id}`, label: role.name }));
   if (actorRole === 'checkit_admin') roles.push({ value: 'admin', label: 'Admin' }, { value: 'checkit_admin', label: 'System Admin' });
   return roles;
@@ -74,4 +75,35 @@ export function validateRoleDefinition(name, permissions) {
 export function teamInviteRoleChoices(actorRole) {
   if (actorRole === 'checkit_admin') return [{ value: 'admin', label: 'Admin' }, { value: 'checkit_admin', label: 'System Admin' }];
   return actorRole === 'admin' ? [{ value: 'admin', label: 'Admin' }] : [];
+}
+
+
+export function canAssignCustomRole(actorRole, actorId, member, workspace) {
+  if (!member?.id || member.id === actorId || member.removal_pending || !workspace) return false;
+  if (actorRole === 'checkit_admin') return true;
+  if (actorRole !== 'admin' || !['viewer', 'user', 'field_operator'].includes(member.role) ||
+    !workspace.institutes.some(institute => institute.id === member.assigned_institute)) return false;
+  const grant = workspace.members.find(entry => entry.id === member.id);
+  if (!grant) return false;
+  if (workspace.can_grant_all) return true;
+  const available = new Set(workspace.locations.map(place => `${place.kind}:${place.id}`));
+  return grant.access_mode === 'selected' && Boolean(grant.locations?.length) &&
+    grant.locations.every(place => available.has(`${place.kind}:${place.id}`));
+}
+
+export function memberLocationScope(member, workspace, platform = 'occupancy') {
+  if (member?.role === 'checkit_admin') return { summary: 'All customer locations', locations: [], global: true };
+  if (!workspace) return { summary: 'Loading location access…', locations: [], unavailable: true };
+  const grant = workspace.members?.find(entry => entry.id === member?.id);
+  if (!grant || !['all', 'selected'].includes(grant.access_mode)) return { summary: 'Scope unavailable', locations: [], unavailable: true };
+  const institution = workspace.institutes?.find(entry => entry.id === member.assigned_institute)?.name;
+  if (grant.access_mode === 'all') return { summary: 'All locations', institution, locations: [] };
+  if (!Array.isArray(grant.locations)) return { summary: 'Selected locations', locations: [], unavailable: true };
+  const unique = [...new Map((grant.locations || []).map(place => [`${place.kind}:${place.id}`, place])).values()];
+  const locations = unique.map(place => {
+    const option = workspace.locations?.find(entry => entry.institute_id === member.assigned_institute && entry.kind === place.kind && entry.id === place.id);
+    const kind = place.kind === 'campus' ? (platform === 'traffic' ? 'Area' : 'Campus') : place.kind === 'building' ? 'Building' : 'Lane';
+    return { key: `${place.kind}:${place.id}`, label: option?.label || 'Location unavailable', kind };
+  });
+  return { summary: locations.length ? `${locations.length} ${locations.length === 1 ? 'location' : 'locations'}` : 'No assigned locations', institution, locations };
 }

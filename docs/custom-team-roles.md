@@ -1,5 +1,7 @@
 # Reusable custom roles and member scope
 
+Current follow-up: [Administrator role management and scope presentation](admin-custom-roles-and-scope.md). Regular Admins can now create/edit and assign custom roles within their institution and location limits; this supersedes the invite-only custom-role rule below. Protected admin levels, scope/group editing and member removal remain System Admin-only.
+
 Prepared for the authorized GitHub release on both platforms on December 1, 2026.
 This is a coordinated application/database change. The hosted database updates
 were installed and verified on December 1, 2026. Felix manages service deployment;

@@ -35,7 +35,7 @@ test('a delivery-service failure stops the batch rather than consuming every rec
 test('custom role choices are scoped to one institution and only system admins receive admin-level options', async () => {
   const { teamRoleChoices, invitationRole, validateRoleDefinition } = await import('./TeamManagement.js');
   const workspace = { custom_roles: [{ id: 'a-role', institute_id: 'a', name: 'Library Manager' }, { id: 'b-role', institute_id: 'b', name: 'Road Analyst' }] };
-  assert.deepEqual(teamRoleChoices(workspace, 'a', 'admin'), []);
+  assert.deepEqual(teamRoleChoices(workspace, 'a', 'admin'), [{value:'custom:a-role',label:'Library Manager'}]);
   assert.equal(teamRoleChoices(workspace, 'a', 'checkit_admin').length, 3);
   assert.equal(teamRoleChoices(workspace, '', 'checkit_admin').length, 0);
   assert.deepEqual(invitationRole('custom:a-role'), { role: 'field_operator', custom_role_id: 'a-role' });
@@ -50,4 +50,18 @@ test('invitation levels are fixed to Admin for regular admins and selectable onl
   assert.deepEqual(teamInviteRoleChoices('admin'), [{value:'admin',label:'Admin'}]);
   assert.deepEqual(teamInviteRoleChoices('checkit_admin').map(role => role.value), ['admin','checkit_admin']);
   assert.deepEqual(teamInviteRoleChoices('field_operator'), []);
+});
+
+
+test('scope summaries preserve exact labels and never present an unknown scope as full access', async () => {
+ const { memberLocationScope }=await import('./TeamManagement.js');
+ const member={id:'m',role:'viewer',assigned_institute:'a'};
+ assert.equal(memberLocationScope(member,null).unavailable,true);
+ assert.equal(memberLocationScope(member,{members:[]}).summary,'Scope unavailable');
+ const workspace={institutes:[{id:'a',name:'First'}],members:[{id:'m',access_mode:'selected',locations:[{kind:'corridor',id:'s1'}]}],locations:[{kind:'corridor',id:'s1',institute_id:'a',label:'Main / North'}]};
+ assert.equal(memberLocationScope(member,workspace,'traffic').locations[0].kind,'Lane');
+ assert.equal(memberLocationScope(member,workspace,'traffic').locations[0].label,'Main / North');
+ workspace.locations=[];
+ assert.equal(memberLocationScope(member,workspace).locations[0].label,'Location unavailable');
+ assert.equal(memberLocationScope({...member,role:'checkit_admin'},null).summary,'All customer locations');
 });

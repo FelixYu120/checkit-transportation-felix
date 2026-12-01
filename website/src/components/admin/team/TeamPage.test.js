@@ -84,7 +84,7 @@ const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^
     export const fetchTeamWorkspace=async()=>{
       if(fixture.workspaceError) throw fixture.workspaceError;
       return {custom_roles:fixture.customRoles,role_assignments:fixture.roleAssignments,institutes:[{id:'institute-a',name:'First Institution'}],can_grant_all:fixture.canGrantAll,
-        locations:fixture.locationOptions || [{kind:'campus',id:'campus-a',label:'Library',institute_id:'institute-a'},{kind:'building',id:'building-a',label:'Library / Main',institute_id:'institute-a'}], members:fixture.grants};
+        locations:fixture.locationOptions || [{kind:'campus',id:'campus-a',label:'Library',institute_id:'institute-a'},{kind:'building',id:'building-a',label:'Library / Main',institute_id:'institute-a'}], members:fixture.members.map(member=>fixture.grants.find(grant=>grant.id===member.id)||{id:member.id,access_mode:'all',locations:[],groups:[]})};
     };
     export const updateTeamMemberAccess=async(_client,id,access)=>{
       fixture.accessCalls.push({id,...access});
@@ -218,7 +218,7 @@ test('self, protected admins, and pending removals have no role editor for insti
   assert.deepEqual(fixture.roleCalls,[]);
 });
 
-for (const role of ['admin','viewer','field_operator','checkit_field_operator']) test(`${role} cannot edit member roles`, async () => {
+for (const role of ['viewer','field_operator','checkit_field_operator']) test(`${role} cannot edit member roles`, async () => {
   fixture.currentUserRole=role;
   await mount();
   await click('[aria-label="View details for Emily Thompson"]');
@@ -798,7 +798,7 @@ test('role editing stays inside the member profile and saves from its footer',as
 test('admins can save selected locations and label-only groups, then filter by group',async()=>{
   await mount();await click('[aria-label="View details for Emily Thompson"]');
   await changeControl('.memberAccessForm [aria-label="Location access"]','selected');
-  await click('.memberAccessForm .locationChoices input');
+  await click('.memberAccessForm .locationChoices input[type="checkbox"]');
   await changeControl('.memberAccessForm [aria-label="Member groups"]','Library, Facilities');
   await act(async()=>document.querySelector('.memberAccessForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})));
   assert.deepEqual(fixture.accessCalls,[{id:'member',access_mode:'selected',locations:[{kind:'campus',id:'campus-a'}],groups:['Library','Facilities']}]);
@@ -809,7 +809,7 @@ test('admins can save selected locations and label-only groups, then filter by g
   assert.match(document.querySelector('.memberCard').textContent,/Emily/);
 });
 
-test('scoped regular admins have no member management controls even inside their locations',async()=>{
+test('scoped regular admins can assign only custom roles inside their locations',async()=>{
   fixture.currentUserRole='admin'; fixture.members[0].role='admin';
   fixture.canGrantAll=false;
   fixture.locationOptions=[{kind:'building',id:'building-a',label:'Library / Main',institute_id:'institute-a'}];
@@ -817,7 +817,8 @@ test('scoped regular admins have no member management controls even inside their
   fixture.members[2].role='viewer';
   await mount();
   await click('[aria-label="View details for Emily Thompson"]');
-  assert.equal(document.querySelector('#team-member-role'), null);
+  assert.deepEqual([...document.querySelector('#team-member-role').options].map(option=>option.value),[customViewer,customOperator]);
+  assert.equal(document.querySelector('.memberAccessForm'),null);
   await click('[aria-label="Close member details"]');
   await click('[aria-label="View details for Another Admin"]');
   assert.equal(document.querySelector('#team-member-role'),null);
@@ -901,24 +902,25 @@ test('System Admin invitations offer only the two admin levels and default to re
 test('saving a role preserves unsaved location and group edits in the same profile', async () => {
   await mount(); await click('[aria-label="View details for Emily Thompson"]');
   await changeControl('.memberAccessForm [aria-label="Location access"]', 'selected');
-  await click('.memberAccessForm .locationChoices input');
+  await click('.memberAccessForm .locationChoices input[type="checkbox"]');
   await changeControl('.memberAccessForm [aria-label="Member groups"]', 'Library');
   await selectRole(customOperator); await submitRole();
   assert.equal(document.querySelector('.memberAccessForm [aria-label="Location access"]').value, 'selected');
-  assert.equal(document.querySelector('.memberAccessForm .locationChoices input').checked, true);
+  assert.equal(document.querySelector('.memberAccessForm .locationChoices input[type="checkbox"]').checked, true);
   assert.equal(document.querySelector('.memberAccessForm [aria-label="Member groups"]').value, 'Library');
   assert.equal(fixture.accessCalls.length, 0);
 });
 
-test('regular admins have invite-only Teams controls and read-only member profiles', async () => {
+test('regular admins manage custom roles while protected levels, scope edits and removal stay hidden', async () => {
   fixture.currentUserRole = 'admin'; fixture.members[0].role = 'admin';
   await mount();
-  assert.equal(document.querySelector('.manageRolesButton'), null);
+  assert.ok(document.querySelector('.manageRolesButton'));
   assert.equal(document.querySelectorAll('.removeMemberButton').length, 0);
   await click('[aria-label="View details for Emily Thompson"]');
-  assert.equal(document.querySelector('.roleEditor'), null);
+  assert.ok(document.querySelector('.roleEditor'));
+  assert.deepEqual([...document.querySelector('#team-member-role').options].map(option=>option.value),[customViewer,customOperator]);
   assert.equal(document.querySelector('.memberAccessForm'), null);
-  assert.equal(document.querySelector('.saveMemberButton'), null);
+  assert.ok(document.querySelector('.saveMemberButton'));
   assert.equal(document.querySelector('.removeFromProfileButton'), null);
 });
 
@@ -957,3 +959,44 @@ for (const boundary of ['wider scope', 'foreign location', 'foreign institution'
     assert.equal(fixture.inviteCalls.length, 0);
   });
 }
+
+
+test('location scope shows names independently from organizational groups', async () => {
+  fixture.grants=[{id:'member',access_mode:'selected',locations:[{kind:'building',id:'building-a'}],groups:['Library']}];
+  await mount();
+  const card=[...document.querySelectorAll('.memberCard')].find(card=>card.textContent.includes('Emily'));
+  assert.match(card.querySelector('.memberScope').textContent,/1 location.*Library \/ Main/);
+  assert.equal(card.querySelector('.groupBadges').textContent,'Library');
+  await click('[aria-label="View details for Emily Thompson"]');
+  assert.match(document.querySelector('[aria-label="Member location access"]').textContent,/Library \/ Main/);
+  assert.equal(document.querySelector('.scopeList .locationKind').textContent,'Building');
+  assert.equal(document.querySelector('.scopeEditor').open,false);
+});
+
+test('searching locations preserves selected access and shows a selected count', async () => {
+  await mount(); await click('[aria-label="View details for Emily Thompson"]');
+  await changeControl('.memberAccessForm [aria-label="Location access"]','selected');
+  await click('.memberAccessForm .locationChoices input[type="checkbox"]');
+  await changeControl('.memberAccessForm [aria-label="Search locations"]','Main');
+  assert.equal(document.querySelectorAll('.memberAccessForm .locationChoice').length,1);
+  assert.equal(document.querySelector('.memberAccessForm .selectionCount').textContent,'1 selected');
+  await changeControl('.memberAccessForm [aria-label="Search locations"]','No match');
+  assert.match(document.querySelector('.locationOptions').textContent,/No matching locations/);
+  await act(async()=>document.querySelector('.memberAccessForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})));
+  assert.deepEqual(fixture.accessCalls[0].locations,[{kind:'campus',id:'campus-a'}]);
+});
+
+test('regular admins create and assign reusable custom roles without an institution or admin-level selector', async () => {
+  fixture.currentUserRole='admin'; fixture.members[0].role='admin';
+  await mount(); await click('.manageRolesButton');
+  assert.equal(document.querySelector('[aria-label="Role institution"]'),null);
+  await changeControl('[aria-label="Custom role name"]','Library Manager');
+  await act(async()=>document.querySelector('.customRoleForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})));
+  assert.equal(fixture.roleDefinitionCalls[0].institute_id,'institute-a');
+  await click('[aria-label="Close custom roles"]');
+  await click('[aria-label="View details for Emily Thompson"]');
+  await changeControl('#team-member-role','custom:70000000-0000-0000-0000-000000000003');
+  await click('.saveMemberButton');
+  assert.equal(fixture.roleCalls[0].role,'custom:70000000-0000-0000-0000-000000000003');
+  assert.equal(document.querySelector('.removeFromProfileButton'),null);
+});
