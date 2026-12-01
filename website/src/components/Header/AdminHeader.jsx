@@ -1,5 +1,5 @@
 import styles from './AdminHeader.module.css'
-import { NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import React, { useState } from 'react';
 import { ChartNoAxesCombined, PanelsTopLeft, UsersRound } from 'lucide-react';
 import { DEFAULT_ADMIN_ROUTE } from '../admin/routing/AdminRouteUtils';
@@ -7,13 +7,14 @@ import ProfileDropdown from './ProfileDropdown';
 
 function AdminHeader() {
     const location = useLocation();
-    const isAnalyticsActive = location.pathname.startsWith('/dashboard');
+    const isAnalyticsPage = location.pathname.startsWith('/dashboard');
+    const isAnalyticsActive = isAnalyticsPage || location.pathname === '/institutes';
     const [lastAnalyticsLocation, setLastAnalyticsLocation] = useState(DEFAULT_ADMIN_ROUTE);
-    const analyticsLocation = isAnalyticsActive
+    const analyticsLocation = isAnalyticsPage
         ? `${location.pathname}${location.search}${location.hash}`
         : lastAnalyticsLocation;
 
-    if (isAnalyticsActive && analyticsLocation !== lastAnalyticsLocation) {
+    if (isAnalyticsPage && analyticsLocation !== lastAnalyticsLocation) {
         setLastAnalyticsLocation(analyticsLocation);
     }
 
@@ -29,14 +30,14 @@ function AdminHeader() {
             </NavLink>
 
             <nav className={styles.primaryTabs} aria-label="Platform navigation">
-                <NavLink
+                <Link
                     to={analyticsLocation}
                     className={`${styles.tabLink} ${isAnalyticsActive ? styles.activeTab : ""}`}
                     aria-current={isAnalyticsActive ? 'page' : undefined}
                 >
                     <ChartNoAxesCombined size={17} aria-hidden="true" />
                     <span>Analytics</span>
-                </NavLink>
+                </Link>
                 <NavLink
                     to="/insights-studio"
                     className={({ isActive }) => `${styles.tabLink} ${isActive ? styles.activeTab : ""}`}

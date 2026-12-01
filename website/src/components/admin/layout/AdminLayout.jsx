@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState, Suspense } from 'react';
 import { Outlet, useLocation, useParams } from 'react-router-dom';
 import Sidebar from '../navigation/Sidebar';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
@@ -37,7 +37,9 @@ const AdminLayout = () => {
           style={{ '--data-share': `${dataShare}fr`, '--map-share': `${1 - dataShare}fr` }}>
           <main id="admin-data-panel" className={styles['analytics-panel']}>
             <div className={styles['admin-content']}>
-              <Outlet context={{ focusSensorOnMap, focusedSensorId: currentMapFocus?.sensorId }} />
+              <Suspense fallback={<div role="status">Loading data…</div>}>
+                <Outlet context={{ focusSensorOnMap, focusedSensorId: currentMapFocus?.sensorId }} />
+              </Suspense>
             </div>
           </main>
           <PanelDivider label="Resize data and map" controls="admin-data-panel admin-map-panel"

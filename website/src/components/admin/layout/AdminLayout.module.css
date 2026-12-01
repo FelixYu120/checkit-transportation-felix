@@ -136,6 +136,12 @@
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
+/* Align the control above the search field's right edge (14px sidebar inset). */
+.sidebar-rail[data-collapsed="false"] .sidebar-toggle {
+  right: 14px;
+  height: 28px;
+}
+
 .sidebar-toggle:hover {
   border-color: rgba(52, 82, 77, .08);
   background: rgba(52, 82, 77, .07);

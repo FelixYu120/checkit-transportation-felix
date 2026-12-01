@@ -43,6 +43,7 @@ const routeSource = readFileSync(new URL('../routing/AdminRouteUtils.jsx', impor
 const routes = await import(asModule(routeSource));
 const sensorNamesUrl = new URL('./SensorNames.js', import.meta.url).href;
 const navigationSource = readFileSync(new URL('../navigation/SidebarData.jsx', import.meta.url), 'utf8')
+  .replace("'../../../lib/instituteAccess.js'", JSON.stringify(new URL('../../../lib/instituteAccess.js', import.meta.url).href))
   .replace('"../routing/AdminRouteUtils"', JSON.stringify(asModule(routeSource)))
   .replace("'../data/InstituteNames.js'", JSON.stringify(namesUrl))
   .replace("'../data/SensorNames.js'", JSON.stringify(sensorNamesUrl))

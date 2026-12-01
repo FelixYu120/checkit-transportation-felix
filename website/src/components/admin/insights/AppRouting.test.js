@@ -48,6 +48,8 @@ async function mount(path, signedIn = true, profile = { role: 'admin', assigned_
         export const leavePortal=(client,redirect)=>exit(client,redirect||(()=>globalThis.__checkitRoutingFixture.redirects.push(CHECKIT_LOGIN_PATH)));`;
     } else if (specifier.includes('reportImageCache')) {
       return prefix + JSON.stringify(new URL('../../../lib/reportImageCache.js', import.meta.url).href);
+    } else if (specifier.includes('portalProfile')) {
+      return prefix + JSON.stringify(new URL('../../../lib/portalProfile.js', import.meta.url).href);
     } else if (specifier.includes('portalAccess')) {
       return prefix + JSON.stringify(new URL('../../../lib/portalAccess.js', import.meta.url).href);
     } else if (specifier.endsWith('.css')) {
@@ -332,4 +334,26 @@ test('password-only admin sessions reach MFA before any portal content or naviga
  await until(()=>document.querySelector('[data-page="MfaPage"]'));
  assert.equal(document.querySelector('[data-page="AdminHeader"]'),null);
  assert.equal(document.querySelector('[data-page="TeamPage"]'),null);
+});
+
+
+for (const role of ['viewer', 'admin', 'field_operator', 'checkit_field_operator', 'user']) test(`${role} cannot open the CheckIt-admin Institutes page by URL`, async () => {
+  await mount('/institutes', true, { role, assigned_institute: 'ucsd' });
+  await until(() => document.querySelector('[data-page="CollegeOverview"]'));
+  assert.equal(document.querySelector('[data-page="InstitutesPage"]'), null);
+});
+
+test('a CheckIt admin can open the protected Institutes page', async () => {
+  await mount('/institutes', true, { role: 'checkit_admin', assigned_institute: null });
+  await until(() => document.querySelector('[data-page="InstitutesPage"]'));
+  assert.ok(document.querySelector('[data-page="AdminHeader"]'));
+});
+
+test('demotion removes an open admin Institutes page on access refresh', async () => {
+  await mount('/institutes', true, { role: 'checkit_admin', assigned_institute: 'ucsd' });
+  await until(() => document.querySelector('[data-page="InstitutesPage"]'));
+  globalThis.__checkitRoutingFixture.profile = { role: 'admin', assigned_institute: 'ucsd' };
+  await act(async () => window.dispatchEvent(new dom.window.Event('focus')));
+  await until(() => document.querySelector('[data-page="CollegeOverview"]'));
+  assert.equal(document.querySelector('[data-page="InstitutesPage"]'), null);
 });

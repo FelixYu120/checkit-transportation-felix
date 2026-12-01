@@ -6,6 +6,18 @@
 
 - Institution admins may assign campuses/buildings (areas/corridors in Transportation) only within their institution and their own grants. Groups such as Library, Transportation and Facilities organize people and never grant access. Keep invite quotas shared across instances and bulk/single/resend paths.
 
+- Use “Locations” in the directory heading, counts, search, states, and back-arrow tooltip/accessibility label on both platforms. Do not show Occupancy or Transportation tags on cards. Internal institute IDs, routes and permissions stay unchanged.
+
+- All institutes is a full-width page beneath the header, without sidebar/map panels or a centered content-width cap. Institute cards stretch across the available space.
+
+- Enrich institute cards with an institute icon, available counts and a few permitted area names. Keep decorative arrows, open-action text, explanatory paragraphs, and Refresh out. Keep the sidebar back arrow above search, with the collapse control above search and aligned to its right edge. Use larger institute cards. Keep the sidebar controls and search outside the scrolling location list so the collapse icon remains anchored while scrolling.
+
+- Keep one Analytics tab. Analytics navigation shows only the selected institute. CheckIt admins switch institutes using a subtle icon-only back arrow inside Analytics (keep its accessible label and tooltip); institute names have no background highlight; do not add a separate Institutes header tab.
+
+- Selecting a dashboard area must use client navigation and keep the sidebar/map mounted; do not reload or clear the institute directory on route changes. The Institutes overview is visible and accessible only to CheckIt admins.
+
+- Cross-institute portal access is reserved for `checkit_admin`. Other roles, including institute admins and CheckIt field operators, stay within their assigned institute.
+
 - Backup notifications belong to each product's own notification bell. Transportation backup-bell integration is on hold; never route its alerts into Occupancy.
 
 - On November 8, 2026, the user put previous-week traffic comparisons on hold. Do not implement them as part of other work. When the user next asks for software or feature suggestions, remind them that this comparison was deferred and can be revisited.

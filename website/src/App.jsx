@@ -23,6 +23,8 @@ import { AreaOverview, CollegeOverview } from './components/admin/pages/AdminRou
 import FloorDashboard from './components/admin/pages/FloorDashboard.jsx'; 
 import InsightsStudio, { InsightBuilderPage } from './components/admin/insights/InsightsStudio.jsx';
 import TeamPage from './components/admin/team/TeamPage.jsx';
+import InstitutesPage from './components/admin/pages/InstitutesPage.jsx';
+import { PortalProfileContext, usePortalProfile } from './lib/portalProfile.js';
 import { DEFAULT_ADMIN_ROUTE } from './components/admin/routing/AdminRouteUtils.jsx';
 
 import styles from "./App.module.css";
@@ -36,6 +38,7 @@ const supabaseAuthRedirectPath = supabaseEmailCallback.redirectPath;
 
 function AnalyticsAccessRoute({ isLoggedIn, children }) {
     const [access, setAccess] = useState('checking');
+    const [profile, setProfile] = useState(null);
 
     useEffect(() => {
         let active = true;
@@ -83,6 +86,7 @@ function AnalyticsAccessRoute({ isLoggedIn, children }) {
 
                 if (active && request === latestRequest) {
                     revoked = !hasPortalAccess(data);
+                    setProfile(accountReady && !revoked ? { ...data, id: userId } : null);
                     setAccess(revoked ? 'revoked' : accountReady ? 'allowed' : 'onboarding');
                 }
             } catch (error) {
@@ -120,7 +124,12 @@ function AnalyticsAccessRoute({ isLoggedIn, children }) {
     if (!isLoggedIn) return <Navigate to="/login" replace />;
     if (access === 'mfa') return <Navigate to="/mfa" replace />;
     if (access === 'onboarding') return <Navigate to="/create-account" replace />;
-    return access === 'allowed' ? children : null;
+    return access === 'allowed' ? <PortalProfileContext.Provider value={profile}>{children}</PortalProfileContext.Provider> : null;
+}
+
+function CheckItAdminRoute({ children }) {
+    const profile = usePortalProfile();
+    return profile?.role === 'checkit_admin' ? children : <Navigate to={DEFAULT_ADMIN_ROUTE} replace />;
 }
 
 function AppShell({ isLoggedIn, setIsLoggedIn }) {
@@ -128,7 +137,8 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
     const isAdminRoute =
         location.pathname.startsWith('/dashboard') ||
         location.pathname.startsWith('/insights-studio') ||
-        location.pathname.startsWith('/team');
+        location.pathname.startsWith('/team') ||
+        location.pathname.startsWith('/institutes');
 
     const shell = (
         <div className={styles.appLayout} style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
@@ -181,6 +191,7 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
                     <Route path="/insights-studio/solo" element={<InsightBuilderPage type="solo" title="Solo Insight" />} />
                     <Route path="/insights-studio/comparison" element={<InsightBuilderPage type="comparison" title="Comparison Insight" />} />
                     <Route path="/team" element={<TeamPage />} />
+                    <Route path="/institutes" element={<CheckItAdminRoute><InstitutesPage /></CheckItAdminRoute>} />
 
                     {/* ------------------- STATIC PAGES ------------------- */}
                     <Route path="/resources" element={<div className={styles.centeredPageShell}><Resources/></div>} />

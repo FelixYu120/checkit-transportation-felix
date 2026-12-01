@@ -397,6 +397,7 @@ export const CollegeOverview = () => {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        let active = true;
         const fetchInstitute = async () => {
             try {
                 setLoading(true);
@@ -417,19 +418,22 @@ export const CollegeOverview = () => {
                     })
                     : [];
 
+                if (!active) return;
                 setInstituteName(getInstituteDisplayName(instituteData || { institute_id: normalizedCollegeId }));
                 setSensors(sensorData || []);
                 setTrafficRows(trafficData || []);
             } catch (err) {
+                if (!active) return;
                 console.error("Institute fetch error:", err);
                 setSensors([]);
                 setTrafficRows([]);
             } finally {
-                setLoading(false);
+                if (active) setLoading(false);
             }
         };
 
         if (normalizedCollegeId) fetchInstitute();
+        return () => { active = false; };
     }, [collegeId, filters, normalizedCollegeId]);
 
     if (loading && sensors.length === 0) {
@@ -440,7 +444,7 @@ export const CollegeOverview = () => {
     const exportRows = getTrafficExportRows(trafficRows, sensors, 'institute', normalizedCollegeId);
 
     return (
-        <div className={styles.container} style={{ paddingTop: '0px' }}>
+        <div className={styles.container} style={{ paddingTop: '0px' }} aria-busy={loading}>
             <AdminBreadcrumb items={[{ label: instituteName }]} />
 
             {sensors.length === 0 ? (
@@ -481,6 +485,7 @@ export const AreaOverview = () => {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        let active = true;
         const fetchArea = async () => {
             try {
                 setLoading(true);
@@ -503,21 +508,24 @@ export const AreaOverview = () => {
                     })
                     : [];
 
+                if (!active) return;
                 setInstituteName(getInstituteDisplayName(institutes?.[0] || { institute_id: normalizedCollegeId }));
                 setAreaName(matchedAreaName || '');
                 setAreaSensors(matchedSensors || []);
                 setTrafficRows(trafficData || []);
             } catch (err) {
+                if (!active) return;
                 console.error("Area fetch error:", err);
                 setAreaName('');
                 setAreaSensors([]);
                 setTrafficRows([]);
             } finally {
-                setLoading(false);
+                if (active) setLoading(false);
             }
         };
 
         if (normalizedCollegeId && buildingId) fetchArea();
+        return () => { active = false; };
     }, [buildingId, filters, normalizedCollegeId]);
 
     if (loading && areaSensors.length === 0) {
@@ -528,7 +536,7 @@ export const AreaOverview = () => {
     const exportRows = getTrafficExportRows(trafficRows, areaSensors, 'area', normalizedCollegeId);
 
     return (
-        <div className={styles.container} style={{ paddingTop: '0px' }}>
+        <div className={styles.container} style={{ paddingTop: '0px' }} aria-busy={loading}>
             <AdminBreadcrumb
                 items={[
                     {

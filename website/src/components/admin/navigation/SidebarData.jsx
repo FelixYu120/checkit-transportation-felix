@@ -2,6 +2,7 @@ import { sensorLabelsById } from '../data/SensorNames.js';
 import { slugifyAdminPathSegment } from "../routing/AdminRouteUtils";
 import { fetchSensorDirectory } from "../data/SensorDirectoryData";
 import { getInstituteDisplayName, getInstituteSearchText } from '../data/InstituteNames.js';
+import { fetchInstituteAccess, scopeInstituteRows } from '../../../lib/instituteAccess.js';
 
 const getDuplicateAwareCorridorNames = (sensors = []) => {
   const groups = sensors.reduce((nextGroups, sensor) => {
@@ -77,8 +78,9 @@ export const formatCampusNavigation = (institutes = [], sensors = []) =>
   });
 
 export const fetchCampusNavigation = async (supabase) => {
-  const { institutes, sensors } = await fetchSensorDirectory(supabase);
-  return formatCampusNavigation(institutes, sensors);
+  const access = await fetchInstituteAccess(supabase);
+  const { institutes, sensors } = await fetchSensorDirectory(supabase, access.global ? undefined : access.instituteId);
+  return formatCampusNavigation(scopeInstituteRows(access, institutes), scopeInstituteRows(access, sensors));
 };
 
 export const getSearchTokens = (query) =>
