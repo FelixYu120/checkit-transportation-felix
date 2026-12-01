@@ -12,13 +12,23 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
 dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
 const fixture = globalThis.__checkitTeamTest = {};
+const viewerRoleId = '70000000-0000-0000-0000-000000000001';
+const operatorRoleId = '70000000-0000-0000-0000-000000000002';
+const customViewer = `custom:${viewerRoleId}`;
+const customOperator = `custom:${operatorRoleId}`;
+
 const reset = () => Object.assign(fixture, {
-  currentUserId: "owner", currentUserRole: "admin", loads: 0, removeCalls: [], removalGate: null, removeError: null, failRefresh: false,
+  currentUserId: "owner", currentUserRole: "checkit_admin", loads: 0, removeCalls: [], removalGate: null, removeError: null, failRefresh: false,
   inviteCalls: [], inviteFailures: {}, inviteResult: {ok:true}, inviteError: null, inviteGate: null,
   roleCalls: [], roleError: null, roleGate: null, directoryGate: null,
+  customRoles: [
+    { id: viewerRoleId, institute_id: 'institute-a', name: 'Viewer', permissions: ['analytics.read'], version: 1 },
+    { id: operatorRoleId, institute_id: 'institute-a', name: 'Field Operator', permissions: ['analytics.read','locations.manage'], version: 1 },
+  ],
+  roleAssignments: [{ id: 'member', custom_role_id: viewerRoleId }], roleDefinitionCalls: [], roleDefinitionError: null, archivedRoles: [],
   grants: [], canGrantAll: true, locationOptions: null, accessCalls: [], accessError: null, workspaceError: null,
   members: [
-    { id: "owner", full_name: "Team Owner", email: "owner@example.test", role: "admin", assigned_institute: "institute-a" },
+    { id: "owner", full_name: "Team Owner", email: "owner@example.test", role: "checkit_admin", assigned_institute: "institute-a" },
     { id: "member", full_name: "Emily Thompson", email: "emily@example.test", role: "viewer", assigned_institute: "institute-a" },
     { id: "protected", full_name: "Another Admin", email: "admin@example.test", role: "admin", assigned_institute: "institute-a" },
   ],
@@ -73,7 +83,7 @@ const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^
     };
     export const fetchTeamWorkspace=async()=>{
       if(fixture.workspaceError) throw fixture.workspaceError;
-      return {institutes:[{id:'institute-a',name:'First Institution'}],can_grant_all:fixture.canGrantAll,
+      return {custom_roles:fixture.customRoles,role_assignments:fixture.roleAssignments,institutes:[{id:'institute-a',name:'First Institution'}],can_grant_all:fixture.canGrantAll,
         locations:fixture.locationOptions || [{kind:'campus',id:'campus-a',label:'Library',institute_id:'institute-a'},{kind:'building',id:'building-a',label:'Library / Main',institute_id:'institute-a'}], members:fixture.grants};
     };
     export const updateTeamMemberAccess=async(_client,id,access)=>{
@@ -81,12 +91,25 @@ const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^
       if(fixture.accessError) throw fixture.accessError;
       const saved={id,...access};fixture.grants=[...fixture.grants.filter(grant=>grant.id!==id),saved];return saved;
     };
+    export const saveTeamRole=async(_client,role)=>{
+      fixture.roleDefinitionCalls.push(role);
+      if(fixture.roleDefinitionError) throw fixture.roleDefinitionError;
+      const saved={...role,id:role.id||'70000000-0000-0000-0000-000000000003',version:(role.version||0)+1};
+      fixture.customRoles=[...fixture.customRoles.filter(entry=>entry.id!==saved.id),saved];return saved;
+    };
+    export const archiveTeamRole=async(_client,role)=>{
+      if(fixture.roleDefinitionError) throw fixture.roleDefinitionError;
+      fixture.archivedRoles.push(role.id);fixture.customRoles=fixture.customRoles.filter(entry=>entry.id!==role.id);
+    };
     export const updateTeamMemberRole=async(_client,id,role)=>{
       fixture.roleCalls.push({id,role});
       if(fixture.roleGate) await fixture.roleGate;
       if(fixture.roleError) throw fixture.roleError;
-      fixture.members=fixture.members.map(member=>member.id===id?{...member,role}:member);
-      return fixture.members.find(member=>member.id===id);
+      const customId = role.startsWith('custom:') ? role.slice(7) : null;
+      const base = customId ? 'field_operator' : role;
+      fixture.members=fixture.members.map(member=>member.id===id?{...member,role:base}:member);
+      fixture.roleAssignments=[...fixture.roleAssignments.filter(member=>member.id!==id),...(customId?[{id,custom_role_id:customId}]:[])];
+      return {...fixture.members.find(member=>member.id===id),custom_role_id:customId};
     };
   `);
   else throw new Error(`Unexpected import: ${specifier}`);
@@ -132,14 +155,14 @@ const submitRole = async () => act(async () => document.querySelector('.roleEdit
 test('admins save a member role once and update the directory only after confirmation', async () => {
   await mount();
   await click('[aria-label="View details for Emily Thompson"]');
-  assert.deepEqual([...document.querySelectorAll('#team-member-role option')].map(option=>option.value), ['viewer','field_operator']);
-  await selectRole('field_operator');
+  assert.deepEqual([...document.querySelectorAll('#team-member-role option')].map(option=>option.value), [customViewer,customOperator,'admin','checkit_admin']);
+  await selectRole(customOperator);
   let release;
   fixture.roleGate = new Promise(resolve => { release=resolve; });
   try {
     await submitRole();
     await submitRole();
-    assert.deepEqual(fixture.roleCalls,[{id:'member',role:'field_operator'}]);
+    assert.deepEqual(fixture.roleCalls,[{id:'member',role:customOperator}]);
     assert.equal(document.querySelector('#team-member-role').disabled,true);
     assert.equal(document.querySelector('.removeFromProfileButton').disabled,true);
     await click('[aria-label="Close member details"]');
@@ -156,12 +179,12 @@ test('a rejected role save preserves the existing role and allows retry', async 
   fixture.members[1].invitation_pending=true;
   await mount();
   await click('[aria-label="View details for Emily Thompson"]');
-  await selectRole('field_operator');
+  await selectRole(customOperator);
   fixture.roleError=new Error('Only admins can manage team roles.');
   await submitRole();
   assert.equal(document.querySelector('[aria-label="View details for Emily Thompson"] .roleBadge').textContent,'Viewer');
   assert.match(document.querySelector('.roleFeedback[role="alert"]').textContent,/Only admins/);
-  assert.equal(document.getElementById('team-member-role').value,'field_operator');
+  assert.equal(document.getElementById('team-member-role').value,customOperator);
   fixture.roleError=null;
   await submitRole();
   await click('.resendInviteButton');
@@ -175,15 +198,16 @@ test('late directory responses cannot undo a confirmed role change', async () =>
   fixture.directoryGate=new Promise(resolve=>{release=resolve;});
   try {
     await act(async()=>window.dispatchEvent(new dom.window.Event('focus')));
-    await selectRole('field_operator');
+    await selectRole(customOperator);
     await submitRole();
     await act(async()=>release());
     assert.equal(document.querySelector('[aria-label="View details for Emily Thompson"] .roleBadge').textContent,'Field Operator');
-    assert.equal(document.getElementById('team-member-role').value,'field_operator');
+    assert.equal(document.getElementById('team-member-role').value,customOperator);
   } finally { release(); }
 });
 
 test('self, protected admins, and pending removals have no role editor for institution admins', async () => {
+  fixture.currentUserRole = 'admin'; fixture.members[0].role = 'admin';
   fixture.members[1].removal_pending=true;
   await mount();
   for (const name of ['Team Owner','Another Admin','Emily Thompson']) {
@@ -194,7 +218,7 @@ test('self, protected admins, and pending removals have no role editor for insti
   assert.deepEqual(fixture.roleCalls,[]);
 });
 
-for (const role of ['viewer','field_operator','checkit_field_operator']) test(`${role} cannot edit member roles`, async () => {
+for (const role of ['admin','viewer','field_operator','checkit_field_operator']) test(`${role} cannot edit member roles`, async () => {
   fixture.currentUserRole=role;
   await mount();
   await click('[aria-label="View details for Emily Thompson"]');
@@ -205,11 +229,11 @@ test('CheckIt admins can assign every supported role to another elevated member'
   fixture.currentUserRole='checkit_admin';
   await mount();
   await click('[aria-label="View details for Another Admin"]');
-  assert.deepEqual([...document.querySelectorAll('#team-member-role option')].map(option=>option.value), ['viewer','field_operator','admin','checkit_field_operator','checkit_admin']);
+  assert.deepEqual([...document.querySelectorAll('#team-member-role option')].map(option=>option.value), [customViewer,customOperator,'admin','checkit_admin']);
   await selectRole('checkit_admin');
   await submitRole();
   assert.deepEqual(fixture.roleCalls,[{id:'protected',role:'checkit_admin'}]);
-  assert.equal(document.querySelector('[aria-label="View details for Another Admin"] .roleBadge').textContent,'CheckIt Admin');
+  assert.equal(document.querySelector('[aria-label="View details for Another Admin"] .roleBadge').textContent,'System Admin');
 });
 
 const mockRemovalTimers = () => {
@@ -289,6 +313,7 @@ test("a rejected removal keeps the member and shows the backend error", async ()
 });
 
 test("self-removal and protected admin removal remain unavailable", async () => {
+  fixture.currentUserRole="admin"; fixture.members[0].role="admin";
   await mount();
   assert.equal(document.querySelector('[aria-label="Remove Team Owner from team"]'), null);
   assert.equal(document.querySelector('[aria-label="Remove Another Admin from team"]'), null);
@@ -326,7 +351,7 @@ test('a confirmed invitation shows success and leaves a usable native dialog', a
   assert.equal(document.activeElement, document.querySelector('.inviteModal textarea'));
   await enterInviteEmail('New@Example.test');
   await submitInvite();
-  assert.deepEqual(fixture.inviteCalls, [{ email: 'new@example.test', role: 'viewer', assigned_institute: 'institute-a', access_mode: 'all', locations: [], groups: [] }]);
+  assert.deepEqual(fixture.inviteCalls, [{ email: 'new@example.test', role: 'admin', assigned_institute: 'institute-a', access_mode: 'all', locations: [], groups: [] }]);
   assert.equal(document.querySelector('.inviteModal [role="status"]').textContent, 'Invited');
   assert.equal(document.querySelector('.inviteModal textarea').value, '');
   assert.equal(document.querySelector('.inviteModal [role="alert"]'), null);
@@ -399,32 +424,29 @@ test('member roles appear in one directory and in member details, including lega
   fixture.members[2].role = 'field_operator';
   await mount();
   assert.equal(document.querySelectorAll('[aria-label="Team members"]').length, 1);
-  assert.deepEqual([...document.querySelectorAll('.memberCard .roleBadge')].map(badge => badge.textContent).sort(), ['Admin', 'Field Operator', 'Viewer']);
+  assert.deepEqual([...document.querySelectorAll('.memberCard .roleBadge')].map(badge => badge.textContent).sort(), ['Field Operator', 'System Admin', 'Viewer']);
   await click('[aria-label="View details for Emily Thompson"]');
   const role = [...document.querySelectorAll('.memberDetailsFields > div')].find(field => field.querySelector('dt').textContent === 'Role');
   assert.equal(role.querySelector('select').selectedOptions[0].textContent, 'Viewer');
 });
 
-test('institution admins can select an operator role and invitations reset to Viewer after success', async () => {
-  await mount();
-  await click('[aria-label="Invite members"]');
-  const select = document.getElementById('team-invite-role');
-  assert.equal(select.value, 'viewer');
-  assert.deepEqual([...select.options].map(option => option.value), ['viewer', 'field_operator']);
-  await enterInviteEmail('operator@example.test');
-  await selectInviteRole('field_operator');
-  await submitInvite();
-  assert.deepEqual(fixture.inviteCalls, [{ email: 'operator@example.test', role: 'field_operator', assigned_institute: 'institute-a', access_mode: 'all', locations: [], groups: [] }]);
-  assert.equal(select.value, 'viewer');
-  assert.equal(document.querySelector('.inviteModal [role="status"]').textContent, 'Invited');
+test('regular admins can only invite Admins, with no role, institution or scope selectors', async () => {
+  fixture.currentUserRole = 'admin'; fixture.members[0].role = 'admin';
+  await mount(); await click('[aria-label="Invite members"]');
+  assert.equal(document.getElementById('team-invite-role'), null);
+  assert.equal(document.querySelector('[aria-label="Invite institution"]'), null);
+  assert.equal(document.querySelector('.inviteModal [aria-label="Location access"]'), null);
+  assert.equal(document.querySelector('.inviteModal [aria-label="Member groups"]'), null);
+  await enterInviteEmail('admin@example.test'); await submitInvite();
+  assert.deepEqual(fixture.inviteCalls, [{ email: 'admin@example.test', role: 'admin', assigned_institute: 'institute-a' }]);
 });
 
-for (const role of ['admin', 'checkit_field_operator', 'checkit_admin']) test(`CheckIt admins can invite the permitted ${role} role`, async () => {
+for (const role of ['admin', 'checkit_admin']) test(`CheckIt admins can invite the permitted ${role} role`, async () => {
   fixture.currentUserRole = 'checkit_admin';
   fixture.members[0].role = 'checkit_admin';
   await mount();
   await click('[aria-label="Invite members"]');
-  assert.deepEqual([...document.getElementById('team-invite-role').options].map(option => option.value), ['viewer', 'field_operator', 'admin', 'checkit_field_operator', 'checkit_admin']);
+  assert.deepEqual([...document.getElementById('team-invite-role').options].map(option => option.value), ['admin', 'checkit_admin']);
   await enterInviteEmail('member@example.test');
   await selectInviteRole(role);
   await submitInvite();
@@ -436,9 +458,9 @@ test('a disallowed role injected into the invite selector is rejected before sub
   await click('[aria-label="Invite members"]');
   await enterInviteEmail('member@example.test');
   const option = document.createElement('option');
-  option.value = 'checkit_admin';
+  option.value = 'field_operator';
   document.getElementById('team-invite-role').append(option);
-  await selectInviteRole('checkit_admin');
+  await selectInviteRole('field_operator');
   await submitInvite();
   assert.equal(fixture.inviteCalls.length, 0);
   assert.match(document.querySelector('.inviteModal [role="alert"]').textContent, /Choose a role you can assign/);
@@ -449,12 +471,12 @@ test('failed invitations preserve the selected role and reopening resets it to V
   await mount();
   await click('[aria-label="Invite members"]');
   await enterInviteEmail('operator@example.test');
-  await selectInviteRole('field_operator');
+  await selectInviteRole('checkit_admin');
   await submitInvite();
-  assert.equal(document.getElementById('team-invite-role').value, 'field_operator');
+  assert.equal(document.getElementById('team-invite-role').value, 'checkit_admin');
   await click('.inviteModal [aria-label="Close"]');
   await click('[aria-label="Invite members"]');
-  assert.equal(document.getElementById('team-invite-role').value, 'viewer');
+  assert.equal(document.getElementById('team-invite-role').value, 'admin');
 });
 
 test('viewers cannot open invitations', async () => {
@@ -484,7 +506,7 @@ test('a profile keeps its avatar color when its details are opened', async () =>
   assert.equal(button.querySelector('.avatar').getAttribute('data-member-tone'), tone);
   await click('[aria-label="View details for Emily Thompson"]');
   assert.equal(document.querySelector('.memberDetailsProfile .avatar').getAttribute('data-member-tone'), tone);
-  assert.equal(document.getElementById('team-member-role').value, 'viewer');
+  assert.equal(document.getElementById('team-member-role').value, customViewer);
 });
 
 test('members can open their own photo editor from team details without stacked dialogs', async () => {
@@ -522,13 +544,13 @@ test('clicking outside an invite closes it and clears the next invite without se
   await mount();
   await click('[aria-label="Invite members"]');
   await enterInviteEmail('operator@example.test');
-  await selectInviteRole('field_operator');
+  await selectInviteRole('checkit_admin');
   await backdropGesture('.inviteModal');
   assert.equal(document.querySelector('.inviteModal'), null);
   assert.equal(fixture.inviteCalls.length, 0);
   await click('[aria-label="Invite members"]');
   assert.equal(document.querySelector('.inviteModal textarea').value, '');
-  assert.equal(document.getElementById('team-invite-role').value, 'viewer');
+  assert.equal(document.getElementById('team-invite-role').value, 'admin');
 });
 
 test('clicks inside dialog padding and drags from inside to outside retain the invite', async () => {
@@ -567,7 +589,7 @@ test("uploaded photos appear on cards, member details, and removal confirmation 
     id: 'member', avatar_path: 'member/new.webp', avatar_url: 'https://photos.example/new.webp', role: 'checkit_admin',
   } })));
   assert.equal(document.querySelector('.memberDetailsDialog .avatar img').src, 'https://photos.example/new.webp');
-  assert.equal(document.getElementById('team-member-role').value, 'viewer');
+  assert.equal(document.getElementById('team-member-role').value, customViewer);
   await click('.removeFromProfileButton');
   assert.equal(document.querySelector('.removalDialog .avatar img').src, 'https://photos.example/new.webp');
 });
@@ -683,7 +705,7 @@ test('a directory refresh removes resend when signup has completed', async () =>
 for (const kind of ['completed', 'viewer', 'protected', 'removing']) test(`resend is hidden for ${kind} accounts`, async () => {
   fixture.members[1].invitation_pending = kind !== 'completed';
   if (kind === 'viewer') fixture.currentUserRole = 'viewer';
-  if (kind === 'protected') fixture.members[1].role = 'checkit_admin';
+  if (kind === 'protected') { fixture.currentUserRole = 'admin'; fixture.members[1].role = 'checkit_admin'; }
   if (kind === 'removing') fixture.members[1].removal_pending = true;
   await mount();
   await click('[aria-label="View details for Emily Thompson"]');
@@ -732,10 +754,10 @@ test('the profile footer Save button submits its role form beside the invitation
   assert.ok(footer.querySelector('.resendInviteButton'));
   assert.equal(save.form, document.querySelector('.roleEditor'));
   assert.equal(save.disabled, true);
-  await selectRole('field_operator');
+  await selectRole(customOperator);
   assert.equal(save.disabled, false);
   await click('.saveMemberButton');
-  assert.deepEqual(fixture.roleCalls, [{ id: 'member', role: 'field_operator' }]);
+  assert.deepEqual(fixture.roleCalls, [{ id: 'member', role: customOperator }]);
   assert.equal(save.disabled, true);
 });
 
@@ -750,7 +772,7 @@ test('the invite dialog keeps role choices without per-role descriptions',async(
   await mount();await click('[aria-label="Invite members"]');
   assert.equal(document.querySelector('[aria-label="Role permissions"]'),null);
   assert.equal(document.querySelector('.bulkToggle'),null);
-  assert.deepEqual([...document.querySelectorAll('#team-invite-role option')].map(option=>option.value),['viewer','field_operator']);
+  assert.deepEqual([...document.querySelectorAll('#team-invite-role option')].map(option=>option.value),['admin','checkit_admin']);
 });
 test('the regular invite field accepts multiple emails, normalizes duplicates and show partial results while retaining only failed emails',async()=>{
   fixture.inviteFailures['failed@example.test']=new Error('Invite unavailable');
@@ -767,9 +789,9 @@ test('role editing stays inside the member profile and saves from its footer',as
   assert.equal(document.querySelectorAll('.memberCard select').length,0);
   assert.equal(document.querySelector('.memberDetailsDialog'),null);
   await click('[aria-label="View details for Emily Thompson"]');
-  await changeControl('#team-member-role','field_operator');
+  await changeControl('#team-member-role',customOperator);
   await click('.saveMemberButton');
-  assert.deepEqual(fixture.roleCalls,[{id:'member',role:'field_operator'}]);
+  assert.deepEqual(fixture.roleCalls,[{id:'member',role:customOperator}]);
   assert.match(document.querySelector('.memberDetailsDialog').textContent,/Role updated/);
   assert.equal(document.querySelectorAll('.memberCard select').length,0);
 });
@@ -787,14 +809,15 @@ test('admins can save selected locations and label-only groups, then filter by g
   assert.match(document.querySelector('.memberCard').textContent,/Emily/);
 });
 
-test('scoped administrators only get management controls for members within their locations',async()=>{
+test('scoped regular admins have no member management controls even inside their locations',async()=>{
+  fixture.currentUserRole='admin'; fixture.members[0].role='admin';
   fixture.canGrantAll=false;
   fixture.locationOptions=[{kind:'building',id:'building-a',label:'Library / Main',institute_id:'institute-a'}];
   fixture.grants=[{id:'member',access_mode:'selected',locations:[{kind:'building',id:'building-a'}],groups:['Library']}];
   fixture.members[2].role='viewer';
   await mount();
   await click('[aria-label="View details for Emily Thompson"]');
-  assert.ok(document.querySelector('#team-member-role'));
+  assert.equal(document.querySelector('#team-member-role'), null);
   await click('[aria-label="Close member details"]');
   await click('[aria-label="View details for Another Admin"]');
   assert.equal(document.querySelector('#team-member-role'),null);
@@ -814,3 +837,123 @@ test('missing location/group setup blocks invitations and Retry recovers without
   assert.equal(document.querySelector('.inviteModal textarea').value,'first@example.test, second@example.test');
   assert.equal(document.querySelector('.inviteModal button[type="submit"]').disabled,false);
 });
+
+test('admins create a reusable role and can immediately assign it in a member profile', async () => {
+  await mount(); await click('.manageRolesButton');
+  assert.ok(document.querySelector('.rolesModal').open);
+  await changeControl('[aria-label="Custom role name"]', 'Library Manager');
+  await click('[aria-label="Manage locations"]');
+  await act(async () => document.querySelector('.customRoleForm').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
+  assert.equal(fixture.roleDefinitionCalls.length, 1);
+  assert.deepEqual(fixture.roleDefinitionCalls[0].permissions, ['analytics.read', 'locations.manage']);
+  assert.equal(fixture.roleDefinitionCalls[0].institute_id, 'institute-a');
+  await click('[aria-label="Close custom roles"]'); await click('[aria-label="View details for Emily Thompson"]');
+  assert.ok([...document.querySelectorAll('#team-member-role option')].some(option => option.textContent === 'Library Manager'));
+});
+
+test('renaming a shared role updates its member badges and preserves individual location scopes', async () => {
+  fixture.members[2].role = 'viewer';
+  fixture.roleAssignments.push({ id: 'protected', custom_role_id: viewerRoleId });
+  fixture.grants = [{ id: 'member', access_mode: 'selected', locations: [{ kind: 'building', id: 'building-a' }], groups: ['Library'] }];
+  await mount(); await click('.manageRolesButton');
+  await changeControl('[aria-label="Custom role to edit"]', viewerRoleId);
+  await changeControl('[aria-label="Custom role name"]', 'Library Analyst');
+  await act(async () => document.querySelector('.customRoleForm').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
+  assert.equal(fixture.roleDefinitionCalls[0].version, 1);
+  await click('[aria-label="Close custom roles"]');
+  assert.equal([...document.querySelectorAll('.memberCard .roleBadge')].filter(badge => badge.textContent === 'Library Analyst').length, 2);
+  assert.equal(fixture.accessCalls.length, 0); assert.equal(fixture.roleCalls.length, 0);
+  assert.equal(fixture.grants[0].access_mode, 'selected');
+});
+
+test('role definition errors preserve the draft and assigned roles cannot be deleted through an error', async () => {
+  fixture.roleDefinitionError = new Error('This role affects members outside your locations.');
+  await mount(); await click('.manageRolesButton');
+  await changeControl('[aria-label="Custom role to edit"]', viewerRoleId);
+  await changeControl('[aria-label="Custom role name"]', 'Renamed draft');
+  await act(async () => document.querySelector('.customRoleForm').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
+  assert.match(document.querySelector('.rolesModal [role="alert"]').textContent, /outside your locations/);
+  assert.equal(document.querySelector('[aria-label="Custom role name"]').value, 'Renamed draft');
+  await click('.customRoleActions .removeFromProfileButton');
+  assert.equal(fixture.archivedRoles.length, 0);
+  assert.equal(document.querySelector('[aria-label="Custom role name"]').value, 'Renamed draft');
+});
+
+test('role choices are institution-bound and members cannot open role management', async () => {
+  fixture.customRoles.push({ id: 'foreign', institute_id: 'institute-b', name: 'Foreign Role', permissions: ['analytics.read'], version: 1 });
+  await mount(); await click('[aria-label="Invite members"]');
+  assert.ok(!document.querySelector('#team-invite-role').textContent.includes('Foreign Role'));
+  await act(async () => root.unmount()); root = null;
+  fixture.currentUserRole = 'field_operator'; fixture.members[0].role = 'field_operator';
+  await mount(); assert.equal(document.querySelector('.manageRolesButton'), null);
+});
+
+test('System Admin invitations offer only the two admin levels and default to regular Admin', async () => {
+  fixture.customRoles = fixture.customRoles.filter(role => role.id !== viewerRoleId);
+  await mount(); await click('[aria-label="Invite members"]');
+  assert.equal(document.querySelector('#team-invite-role').value, 'admin');
+  assert.deepEqual([...document.querySelector('#team-invite-role').options].map(option => option.value), ['admin','checkit_admin']);
+  await enterInviteEmail('new@example.test'); await submitInvite();
+  assert.equal(fixture.inviteCalls[0].role, 'admin');
+  assert.equal(fixture.inviteCalls[0].custom_role_id, undefined);
+});
+
+test('saving a role preserves unsaved location and group edits in the same profile', async () => {
+  await mount(); await click('[aria-label="View details for Emily Thompson"]');
+  await changeControl('.memberAccessForm [aria-label="Location access"]', 'selected');
+  await click('.memberAccessForm .locationChoices input');
+  await changeControl('.memberAccessForm [aria-label="Member groups"]', 'Library');
+  await selectRole(customOperator); await submitRole();
+  assert.equal(document.querySelector('.memberAccessForm [aria-label="Location access"]').value, 'selected');
+  assert.equal(document.querySelector('.memberAccessForm .locationChoices input').checked, true);
+  assert.equal(document.querySelector('.memberAccessForm [aria-label="Member groups"]').value, 'Library');
+  assert.equal(fixture.accessCalls.length, 0);
+});
+
+test('regular admins have invite-only Teams controls and read-only member profiles', async () => {
+  fixture.currentUserRole = 'admin'; fixture.members[0].role = 'admin';
+  await mount();
+  assert.equal(document.querySelector('.manageRolesButton'), null);
+  assert.equal(document.querySelectorAll('.removeMemberButton').length, 0);
+  await click('[aria-label="View details for Emily Thompson"]');
+  assert.equal(document.querySelector('.roleEditor'), null);
+  assert.equal(document.querySelector('.memberAccessForm'), null);
+  assert.equal(document.querySelector('.saveMemberButton'), null);
+  assert.equal(document.querySelector('.removeFromProfileButton'), null);
+});
+
+
+test('regular admins can resend a pending Admin invitation inside their scope without member-editing controls', async () => {
+  fixture.currentUserRole = 'admin'; fixture.members[0].role = 'admin';
+  fixture.members[1].role = 'admin'; fixture.members[1].invitation_pending = true;
+  fixture.canGrantAll = false;
+  fixture.locationOptions = [{ kind: 'building', id: 'building-a', label: 'Library / Main', institute_id: 'institute-a' }];
+  fixture.grants = [{ id: 'member', access_mode: 'selected', locations: [{ kind: 'building', id: 'building-a' }], groups: [] }];
+  await mount(); await click('[aria-label="View details for Emily Thompson"]');
+  assert.ok(document.querySelector('.resendInviteButton'));
+  assert.equal(document.querySelector('.removeFromProfileButton'), null);
+  assert.equal(document.querySelector('.saveMemberButton'), null);
+  assert.equal(document.querySelector('.memberAccessForm'), null);
+  await click('.resendInviteButton');
+  assert.deepEqual(fixture.inviteCalls, [{ email: 'emily@example.test', role: 'admin' }]);
+  assert.match(document.querySelector('.resendFeedback').textContent, /Invited/);
+});
+
+for (const boundary of ['wider scope', 'foreign location', 'foreign institution', 'custom role', 'completed signup']) {
+  test(`regular admins cannot resend an invitation with ${boundary}`, async () => {
+    fixture.currentUserRole = 'admin'; fixture.members[0].role = 'admin';
+    fixture.members[1].role = 'admin'; fixture.members[1].invitation_pending = true;
+    fixture.canGrantAll = false;
+    fixture.locationOptions = [{ kind: 'building', id: 'building-a', label: 'Library / Main', institute_id: 'institute-a' }];
+    fixture.grants = [{ id: 'member', access_mode: 'selected', locations: [{ kind: 'building', id: 'building-a' }], groups: [] }];
+    if (boundary === 'wider scope') fixture.grants[0].access_mode = 'all';
+    if (boundary === 'foreign location') fixture.grants[0].locations[0].id = 'building-b';
+    if (boundary === 'foreign institution') fixture.members[1].assigned_institute = 'institute-b';
+    if (boundary === 'custom role') fixture.members[1].role = 'field_operator';
+    if (boundary === 'completed signup') fixture.members[1].invitation_pending = false;
+    await mount(); await click('[aria-label="View details for Emily Thompson"]');
+    assert.equal(document.querySelector('.resendInviteButton'), null);
+    assert.equal(document.querySelector('.removeFromProfileButton'), null);
+    assert.equal(fixture.inviteCalls.length, 0);
+  });
+}

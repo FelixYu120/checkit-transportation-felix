@@ -161,3 +161,12 @@ test('a generated page in the middle closes its gap without removing shared or s
     assert.ok(shared.elements.includes(occupied));
   }
 });
+
+test('custom report permission controls the effective Studio role and missing authorization fails closed', async () => {
+  const { resolveReportRole } = await import('./ReportSafety.js');
+  const client = permissions => ({ rpc: async name => { assert.equal(name, 'team_permission_status'); return { data: { permissions }, error: null }; } });
+  assert.equal(await resolveReportRole(client(['analytics.read']), 'field_operator'), 'viewer');
+  assert.equal(await resolveReportRole(client(['analytics.read','reports.manage']), 'field_operator'), 'field_operator');
+  await assert.rejects(resolveReportRole(client(null), 'field_operator'), /could not be verified/);
+  assert.equal(await resolveReportRole({}, 'admin'), 'admin');
+});

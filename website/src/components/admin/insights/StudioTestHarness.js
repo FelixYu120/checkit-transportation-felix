@@ -17,7 +17,7 @@ export async function createStudioHarness() {
     ResizeObserver: class { observe() {} disconnect() {} },
   });
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
-  const state = { reports: new Map(), role: 'admin', reads: [], writes: [], alerts: [], captures: [], pdfs: [], rpcCalls: [], profileError: null };
+  const state = { reports: new Map(), role: 'admin', rolePermissions: null, reads: [], writes: [], alerts: [], captures: [], pdfs: [], rpcCalls: [], profileError: null };
   const originalConsoleError = console.error;
   console.error = (message, ...details) => {
     if (/^Failed to (open report:|save report:|capture export preview page|capture report:)/.test(String(message))) return;
@@ -89,6 +89,7 @@ export async function createStudioHarness() {
     removeChannel: async () => {},
     rpc: async (name, payload) => {
       state.rpcCalls.push({ name, payload });
+      if (name === 'team_permission_status') return { data: { permissions: state.rolePermissions || ['analytics.read','reports.manage'] }, error: null };
       if (name === 'insights_report_workspace') return { data: state.workspace || { workflow: { status: 'draft' }, versions: [], comments: [], actions: [], events: [], members: [{ id: 'owner', label: 'Owner' }, { id: 'editor', label: 'Editor' }], user_id: 'owner', can_edit: true, is_owner: true }, error: state.workspaceError || null };
       if (name === 'insights_report_command') return { data: { id: 'command-result' }, error: state.commandError || null };
       return { data: null, error: null };
@@ -224,7 +225,7 @@ export async function createStudioHarness() {
       router?.dispose();
       router = null;
       delete globalThis.IntersectionObserver;
-      Object.assign(state, { reports: new Map(), role: 'admin', reads: [], writes: [], alerts: [], captures: [], captureClones: [], captureOptions: [], captureGate: null, pdfs: [], rpcCalls: [], projections: [], batchReads: [], profileError: null, previewReadGate: null, readError: null, writeError: null, noSavedRow: false, writeGate: null, widgetsLoading: false, workspace: null, workspaceError: null, commandError: null, versions: new Map() });
+      Object.assign(state, { reports: new Map(), role: 'admin', rolePermissions: null, reads: [], writes: [], alerts: [], captures: [], captureClones: [], captureOptions: [], captureGate: null, pdfs: [], rpcCalls: [], projections: [], batchReads: [], profileError: null, previewReadGate: null, readError: null, writeError: null, noSavedRow: false, writeGate: null, widgetsLoading: false, workspace: null, workspaceError: null, commandError: null, versions: new Map() });
     },
     async close() { await this.reset(); dom.window.close(); console.error = originalConsoleError; },
   };

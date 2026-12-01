@@ -1443,3 +1443,17 @@
 
 .inviteModalFooter .primaryButton, .inviteModalFooter .cancelButton { font-size: .875rem; }
 .modalHeader h2 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
+
+.manageRolesButton { padding: 10px 14px; border: 1px solid var(--checkit-border); border-radius: 8px; background: white; color: var(--checkit-ink); font: inherit; cursor: pointer; }
+.manageRolesButton:disabled { opacity: .5; cursor: default; }
+.rolesModal { width: min(520px, calc(100vw - 32px)); }
+.customRoleForm { display: grid; gap: 20px; padding: 20px 24px 24px; }
+.customRoleForm > label { display: grid; gap: 8px; font-size: .8125rem; font-weight: 500; }
+.customRoleForm .input { width: 100%; min-height: 42px; }
+.rolePermissionChoices { display: grid; gap: 14px; margin: 0; padding: 16px; border: 1px solid var(--checkit-border); border-radius: 8px; }
+.rolePermissionChoices legend { padding: 0 6px; font-size: .8125rem; font-weight: 500; }
+.rolePermissionChoices label { display: flex; align-items: center; gap: 10px; }
+.rolePermissionChoices input { accent-color: #34524d; }
+.customRoleActions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.customRoleActions .removeFromProfileButton { margin-right: auto; }
+.manageRolesButton:focus-visible, .customRoleForm button:focus-visible { outline: 2px solid #34524d; outline-offset: 3px; }

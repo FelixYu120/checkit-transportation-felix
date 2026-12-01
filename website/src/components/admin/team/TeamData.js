@@ -102,16 +102,17 @@ export const fetchInstitutionTeamMembers = async (supabase) => {
 
 export const updateTeamMemberRole = async (supabase, memberId, role) => {
   if (!supabase || !memberId) throw new Error("Choose a member to update.");
-  if (!["viewer", "field_operator", "admin", "checkit_field_operator", "checkit_admin"].includes(role)) {
+  const customRoleId = String(role || "").startsWith("custom:") ? role.slice(7) : null;
+  if (!customRoleId && !["admin", "checkit_admin"].includes(role)) {
     throw new Error("Choose a role you can assign.");
   }
-  const { data, error } = await supabase.rpc("update_team_member_role", {
+  const { data, error } = await supabase.rpc(customRoleId ? "assign_team_custom_role" : "update_team_member_role", {
     target_profile_id: memberId,
-    new_role: role
+    ...(customRoleId ? { target_role_id: customRoleId } : { new_role: role })
   });
 
   if (error) throw error;
-  if (data?.id !== memberId || data.role !== role) {
+  if (data?.id !== memberId || (customRoleId ? data.custom_role_id !== customRoleId || data.role !== "field_operator" : data.role !== role)) {
     throw new Error("Role change could not be confirmed. Refresh and try again.");
   }
   return data;
@@ -138,7 +139,7 @@ export const removeTeamMember = async (supabase, memberId) => {
   return result;
 };
 
-export const inviteTeamMember = async (supabase, { email, role, assigned_institute, access_mode, locations, groups }) => {
+export const inviteTeamMember = async (supabase, { email, role, assigned_institute, access_mode, locations, groups, custom_role_id }) => {
   if (!supabase) {
     throw new Error("The invite service is not available right now.");
   }
@@ -161,7 +162,7 @@ export const inviteTeamMember = async (supabase, { email, role, assigned_institu
         "Content-Type": "application/json",
         Authorization: `Bearer ${accessToken}`
       },
-      body: JSON.stringify({ email: email.trim().toLowerCase(), role, assigned_institute, access_mode, locations, groups })
+      body: JSON.stringify({ email: email.trim().toLowerCase(), role, assigned_institute, access_mode, locations, groups, custom_role_id })
     });
   } catch {
     throw new Error("The invite service could not be reached. Make sure the transportation website was redeployed.");
@@ -195,15 +196,23 @@ export const inviteTeamMember = async (supabase, { email, role, assigned_institu
 };
 
 export async function fetchTeamWorkspace(supabase, canManage = true) {
-  const result = await supabase.rpc(canManage ? 'team_workspace' : 'team_group_directory');
+  const result = await supabase.rpc(canManage ? 'team_roles_workspace' : 'team_group_directory');
   const error = result.error;
   const data = canManage ? result.data : { institutes: [], locations: [], members: result.data, can_grant_all: false };
   if (error) {
-    if (error.code === 'PGRST202') throw Object.assign(new Error('Location and group setup is not finished for this platform.'), { code: 'TEAM_SETUP_REQUIRED' });
+    if (error.code === 'PGRST202') throw Object.assign(new Error('Team permissions setup is not finished for this platform.'), { code: 'TEAM_SETUP_REQUIRED' });
     if (error.code === '42501') throw Object.assign(new Error('Your session or permissions changed. Sign in again to load team controls.'), { code: 'TEAM_ACCESS_DENIED' });
-    throw new Error('Location and group controls could not load. Try again.');
+    throw new Error('Team controls could not load. Try again.');
   }
   if (!data || !Array.isArray(data.institutes) || !Array.isArray(data.locations) || !Array.isArray(data.members)) throw new Error('Team access controls are unavailable.');
+  if (canManage) {
+    if (!Array.isArray(data.custom_roles) || !Array.isArray(data.role_assignments)) throw new Error('Reusable role setup is not finished for this platform.');
+  } else {
+    const directory = await supabase.rpc('team_role_directory');
+    if (directory.error || !Array.isArray(directory.data?.roles) || !Array.isArray(directory.data?.assignments)) throw new Error('Reusable roles could not load.');
+    data.custom_roles = directory.data.roles;
+    data.role_assignments = directory.data.assignments;
+  }
   return data;
 }
 export async function updateTeamMemberAccess(supabase, memberId, access) {
@@ -213,4 +222,18 @@ export async function updateTeamMemberAccess(supabase, memberId, access) {
   if (error) throw error;
   if (data?.id !== memberId || data.access_mode !== access.access_mode) throw new Error('Access change could not be confirmed.');
   return data;
+}
+
+export async function saveTeamRole(supabase, { id = null, institute_id, name, permissions, version = null }) {
+  const { data, error } = await supabase.rpc('save_team_role', {
+    target_role_id: id, target_institute: institute_id, role_name: name, role_permissions: permissions, expected_version: version,
+  });
+  if (error) throw error;
+  if (!data?.id || data.institute_id !== institute_id || data.name !== name || (id && data.id !== id) || !Number.isInteger(data.version) || data.version <= (version || 0) || !Array.isArray(data.permissions) || JSON.stringify([...data.permissions].sort()) !== JSON.stringify([...permissions].sort())) throw new Error('Role could not be confirmed. Reload before retrying.');
+  return data;
+}
+export async function archiveTeamRole(supabase, role) {
+  const { data, error } = await supabase.rpc('archive_team_role', { target_role_id: role.id, expected_version: role.version });
+  if (error) throw error;
+  if (data?.id !== role.id || data.archived !== true) throw new Error('Role deletion could not be confirmed.');
 }

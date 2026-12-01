@@ -186,7 +186,11 @@ export default async function handler(req, res) {
     const body = await readJsonBody(req);
     if (Buffer.byteLength(JSON.stringify(body || {})) > 32768) return res.status(413).json({ error: "Invitation request is too large." });
     const email = String(body?.email || "").trim().toLowerCase();
-    const requestedRole = normalizeRole(body?.role);
+    const requestedRole = normalizeRole(body?.role || 'admin');
+    const requestedCustomRoleId = body?.custom_role_id || null;
+    if (requestedCustomRoleId && (typeof requestedCustomRoleId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedCustomRoleId) || requestedRole !== 'field_operator')) {
+      return res.status(400).json({ error: 'Choose a valid custom role.' });
+    }
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ error: "Enter a valid email address." });
     }
@@ -205,10 +209,12 @@ export default async function handler(req, res) {
 
     const allowedRoles = isCheckItAdmin
       ? new Set(["checkit_admin", "checkit_field_operator", "admin", "field_operator", "viewer"])
-      : new Set(["field_operator", "viewer"]);
+      : new Set(["admin"]);
     if (!allowedRoles.has(requestedRole)) {
       return res.status(403).json({ error: "You cannot invite a member with that role." });
     }
+
+    if (isInstitutionAdmin && requestedCustomRoleId) return res.status(403).json({ error: 'Only System Admins can assign custom roles.' });
 
     const assignedInstitute = isCheckItAdmin
       ? (body?.assigned_institute || currentProfile?.assigned_institute || null)
@@ -229,6 +235,7 @@ export default async function handler(req, res) {
       if (!existingProfile.assigned_institute && normalizeRole(existingProfile.role) !== 'checkit_admin') {
         return res.status(409).json({error: 'Finish removing this account before inviting again.'});
       }
+      if (isInstitutionAdmin && normalizeRole(existingProfile.role) !== 'admin') return res.status(403).json({ error: 'Regular Admins can only send Admin invitations.' });
       const authUser = await getInviteAuthUser(existingProfile, email);
       const reservation = await callSupabase('/rest/v1/rpc/reserve_team_invitation', {
         method: 'POST', token: accessToken,
@@ -243,9 +250,9 @@ export default async function handler(req, res) {
     const reservation = await callSupabase('/rest/v1/rpc/reserve_team_invitation', {
       method: 'POST', token: accessToken,
       body: { invite_email: email, invite_role: requestedRole, target_institute: assignedInstitute,
-        access_mode: body?.access_mode ?? 'all', locations: body?.locations ?? [], groups: body?.groups ?? [] },
+        access_mode: body?.access_mode ?? 'all', locations: body?.locations ?? [], groups: body?.groups ?? [], ...(requestedCustomRoleId ? { custom_role_id: requestedCustomRoleId } : {}) },
     });
-    if (!reservation?.id) return res.status(503).json({ error: 'Invitation access could not be verified.' });
+    if (!reservation?.id || (requestedCustomRoleId && (reservation.custom_role_id !== requestedCustomRoleId || reservation.role !== 'field_operator'))) return res.status(503).json({ error: 'Invitation access could not be verified.' });
     const delivery = await callSupabase('/rest/v1/rpc/authorize_invitation_delivery', {
       method: 'POST', body: { actor_profile_id: currentUser.id, target_profile_id: null, invitation_plan_id: reservation.id },
     });

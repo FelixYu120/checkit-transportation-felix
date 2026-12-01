@@ -23,7 +23,7 @@ function setup(options={}) {
     if(path==='/rest/v1/profile'&&(!options.method||options.method==='GET')) return json([{id:'verified-actor',role:state.role,assigned_institute:state.institute}]);
     if(path==='/rest/v1/rpc/reserve_team_invitation') {
       assert.equal(options.headers.Authorization,'Bearer caller-token');
-      return state.quotaError ? json({code:'P0429',message:'Invite limit reached.'},400) : json(state.missingReservation ? null : {id:'reservation-id'});
+      return state.quotaError ? json({code:'P0429',message:'Invite limit reached.'},400) : json(state.missingReservation ? null : {id:'reservation-id',...(state.customRoleId?{custom_role_id:state.customRoleId,role:'field_operator'}:{})});
     }
     if(path==='/rest/v1/rpc/authorize_invitation_delivery') {
       assert.equal(body.actor_profile_id,'verified-actor');
@@ -48,7 +48,7 @@ function setup(options={}) {
     throw new Error(`Unexpected request ${options.method||'GET'} ${path}`);
   };
 }
-async function invoke(body={email:'new@example.test',role:'viewer'},token='caller-token', handler=rawHandler) {
+async function invoke(body={email:'new@example.test',role:'admin'},token='caller-token', handler=rawHandler) {
   const res={headers:{},statusCode:200,setHeader(k,v){this.headers[k]=v;},status(code){this.statusCode=code;return this;},json(payload){this.payload=payload;return this;},end(){return this;}};
   await handler({method:'POST',headers:token?{authorization:`Bearer ${token}`}:{},body},res);
   return res;
@@ -60,7 +60,7 @@ test('invites require a verified authenticated administrator',async()=>{
   setup();assert.equal((await invoke(undefined,'')).statusCode,401);assert.equal(state.requests.length,0);
   setup({role:'viewer'});assert.equal((await invoke()).statusCode,403);assert.equal(writes().length,0);
 });
-for(const role of ['viewer','field_operator'])test(`an institution administrator can invite ${role} with a fresh identity`,async()=>{
+for(const role of ['admin'])test(`an institution administrator can invite ${role} with a fresh identity`,async()=>{
   setup();const res=await invoke({email:' NEW@Example.Test ',role,assigned_institute:'other'});
   assert.equal(res.statusCode,200);assert.equal(res.payload.ok,true);assert.equal(res.payload.email,'new@example.test');
   const sent=emails()[0];assert.equal(new URL(sent.url).searchParams.get('redirect_to'),process.env.APP_PUBLIC_URL+'/signup');
@@ -69,26 +69,26 @@ for(const role of ['viewer','field_operator'])test(`an institution administrator
   assert.equal(stored.body[0].id,'fresh-account');assert.equal(stored.body[0].role,role);
   assert.equal(state.requests.at(-1).path,'/rest/v1/rpc/record_invitation_delivery');
 });
-for(const role of ['admin','checkit_admin','checkit_field_operator'])test(`institution administrators cannot grant ${role}`,async()=>{
+for(const role of ['viewer','field_operator','checkit_admin','checkit_field_operator'])test(`institution administrators cannot grant ${role}`,async()=>{
   setup();assert.equal((await invoke({email:'new@example.test',role})).statusCode,403);assert.equal(writes().length,0);
 });
-for(const role of ['admin','checkit_admin','checkit_field_operator','field_operator','viewer'])test(`system administrators can grant ${role}`,async()=>{
+for(const role of ['admin','checkit_admin'])test(`system administrators can grant ${role}`,async()=>{
   setup({role:'checkit_admin'});assert.equal((await invoke({email:'new@example.test',role})).statusCode,200);
 });
 for(const confirmed of [false,true])test(`unfinished ${confirmed?'confirmed':'unconfirmed'} invitations resend to signup without changing roles`,async()=>{
-  setup({confirmed,target:{id:'pending-account',email:'new@example.test',role:'viewer',assigned_institute:'ucsd'}});
-  const res=await invoke({email:'new@example.test',role:'field_operator'});
-  assert.equal(res.statusCode,200);assert.equal(res.payload.role,'viewer');
+  setup({confirmed,target:{id:'pending-account',email:'new@example.test',role:'admin',assigned_institute:'ucsd'}});
+  const res=await invoke({email:'new@example.test',role:'admin'});
+  assert.equal(res.statusCode,200);assert.equal(res.payload.role,'admin');
   assert.equal(emails()[0].path,confirmed?'/auth/v1/otp':'/auth/v1/invite');
   assert.equal(emails()[0].url.searchParams.get('redirect_to'),process.env.APP_PUBLIC_URL+'/signup');
   assert.equal(state.requests.some(r=>r.path==='/rest/v1/profile'&&r.options.method==='POST'),false);
 });
 test('completed active accounts cannot receive sign-in links or have passwords reset by Invite',async()=>{
-  setup({confirmed:true,completed:true,target:{id:'existing',email:'new@example.test',role:'viewer',assigned_institute:'ucsd'}});
+  setup({confirmed:true,completed:true,target:{id:'existing',email:'new@example.test',role:'admin',assigned_institute:'ucsd'}});
   const res=await invoke();assert.equal(res.statusCode,409);assert.equal(emails().length,0);assert.equal(writes().length,0);
 });
 test('a detached removed account is never silently restored',async()=>{
-  setup({target:{id:'removed',email:'new@example.test',role:'viewer',assigned_institute:null}});
+  setup({target:{id:'removed',email:'new@example.test',role:'admin',assigned_institute:null}});
   assert.equal((await invoke()).statusCode,409);assert.equal(writes().length,0);
 });
 test('an orphaned Auth identity is never reused for a new invitation',async()=>{
@@ -97,13 +97,13 @@ test('an orphaned Auth identity is never reused for a new invitation',async()=>{
   assert.equal(state.requests.some(r=>r.path==='/rest/v1/profile'&&r.options.method==='POST'),false);
 });
 test('a removed email with no remaining account receives a fresh identity',async()=>{
-  setup();assert.equal((await invoke({email:'removed@example.test',role:'viewer'})).statusCode,200);
+  setup();assert.equal((await invoke({email:'removed@example.test',role:'admin'})).statusCode,200);
   assert.equal(state.requests.find(r=>r.path==='/rest/v1/profile'&&r.options.method==='POST').body[0].id,'fresh-account');
 });
 test('cross-institution accounts and mismatched Auth identities are rejected before mail',async()=>{
-  setup({target:{id:'other',email:'new@example.test',role:'viewer',assigned_institute:'other'}});
+  setup({target:{id:'other',email:'new@example.test',role:'admin',assigned_institute:'other'}});
   assert.equal((await invoke()).statusCode,409);assert.equal(emails().length,0);
-  setup({mismatchedAuth:true,target:{id:'existing',email:'new@example.test',role:'viewer',assigned_institute:'ucsd'}});
+  setup({mismatchedAuth:true,target:{id:'existing',email:'new@example.test',role:'admin',assigned_institute:'ucsd'}});
   assert.equal((await invoke()).statusCode,409);assert.equal(emails().length,0);
 });
 for(const failure of ['mailError','missingIdentity','profileError','recordError'])test(`${failure} cannot report a successful invitation`,async()=>{
@@ -120,7 +120,7 @@ for (const pending of [false, true]) {
     { code: 'over_email_send_rate_limit', status: 429, responseStatus: 429, message: 'Invite email limit reached. Try again later.' },
     { code: 'email_address_not_authorized', status: 400, responseStatus: 503, message: 'Invite email sending is not configured.' },
   ]) test(`${pending ? 'resending' : 'sending'} an invite exposes a concise ${failure.code} error without recording success`, async () => {
-    setup({ mailFailure: failure, ...(pending ? { confirmed: true, target: { id: 'pending-user', email: 'new@example.test', role: 'viewer', assigned_institute: 'ucsd' } } : {}) });
+    setup({ mailFailure: failure, ...(pending ? { confirmed: true, target: { id: 'pending-user', email: 'new@example.test', role: 'admin', assigned_institute: 'ucsd' } } : {}) });
     const result = await invoke();
     assert.equal(result.statusCode, failure.responseStatus);
     assert.equal(result.payload.error, failure.message);
@@ -158,7 +158,7 @@ test('system administrators can resend unfinished invitations across institution
 });
 
 test('delivery authorization failures stop resend before any email',async()=>{
-  setup({target:{id:'no-longer-pending',email:'new@example.test',role:'viewer',assigned_institute:'ucsd'}});
+  setup({target:{id:'no-longer-pending',email:'new@example.test',role:'admin',assigned_institute:'ucsd'}});
   const baseFetch=global.fetch;
   global.fetch=async(input,options)=>{
     if(new URL(input).pathname==='/rest/v1/rpc/authorize_invitation_delivery'&&JSON.parse(options.body).target_profile_id) {
@@ -181,12 +181,12 @@ for (const ready of [false, null, {}, 'true']) test(`incomplete sign-in ${JSON.s
 
 test('shared invitation budget rejects sends and resends before email delivery',async()=>{
   for(const pending of [false,true]) {
-    setup({quotaError:true,...(pending?{target:{id:'pending',email:'new@example.test',role:'viewer',assigned_institute:'ucsd'}}:{})});
+    setup({quotaError:true,...(pending?{target:{id:'pending',email:'new@example.test',role:'admin',assigned_institute:'ucsd'}}:{})});
     const result=await invoke();assert.equal(result.statusCode,429);assert.equal(result.headers['Retry-After'],'60');assert.equal(emails().length,0);
   }
 });
 test('new scoped invitations use a database-validated plan before creating the login',async()=>{
-  setup();const result=await invoke({email:'new@example.test',role:'viewer',access_mode:'selected',locations:[{kind:'campus',id:'library'}],groups:['Library']});
+  setup({role:'checkit_admin'});const result=await invoke({email:'new@example.test',role:'admin',access_mode:'selected',locations:[{kind:'campus',id:'library'}],groups:['Library']});
   assert.equal(result.statusCode,200);
   const reservation=state.requests.find(request=>request.path==='/rest/v1/rpc/reserve_team_invitation');
   assert.equal(reservation.body.access_mode,'selected');assert.deepEqual(reservation.body.groups,['Library']);
@@ -196,7 +196,7 @@ test('new scoped invitations use a database-validated plan before creating the l
 
 test('a missing reservation confirmation never permits new mail or a resend',async()=>{
   for(const pending of [false,true]) {
-    setup({missingReservation:true,...(pending?{target:{id:'pending',email:'new@example.test',role:'viewer',assigned_institute:'ucsd'}}:{})});
+    setup({missingReservation:true,...(pending?{target:{id:'pending',email:'new@example.test',role:'admin',assigned_institute:'ucsd'}}:{})});
     const result=await invoke();assert.equal(result.statusCode,503);assert.equal(emails().length,0);
   }
 });
@@ -210,4 +210,33 @@ test('raw malformed and oversized streamed invitation bodies are bounded before 
   const res={setHeader(){},status(code){this.statusCode=code;return this;},json(payload){this.payload=payload;return this;},end(){return this;}};
   await rawHandler({method:'POST',headers:{authorization:'Bearer caller-token'},async *[Symbol.asyncIterator](){yield Buffer.alloc(20000,'x');yield Buffer.alloc(20000,'x');}},res);
   assert.equal(res.statusCode,413);assert.equal(state.requests.length,0);assert.equal(emails().length,0);
+});
+
+test('custom invitations require the database to confirm the exact institution role before mail',async()=>{
+ const id='70000000-0000-0000-0000-000000000001';
+ setup({role:'checkit_admin',customRoleId:id});
+ const result=await invoke({email:'custom@example.test',role:'field_operator',custom_role_id:id});
+ assert.equal(result.statusCode,200);
+ const reservation=state.requests.find(request=>request.path==='/rest/v1/rpc/reserve_team_invitation');
+ assert.equal(reservation.body.custom_role_id,id);
+ const email=state.requests.find(request=>request.path==='/auth/v1/invite');
+ assert.equal(email.body.data.role,'field_operator');
+ setup({role:'checkit_admin',customRoleId:'70000000-0000-0000-0000-000000000002'});
+ const denied=await invoke({email:'custom@example.test',role:'field_operator',custom_role_id:id});
+ assert.equal(denied.statusCode,503); assert.equal(emails().length,0);
+});
+test('custom invitations reject a forged admin level or malformed role ID before delivery',async()=>{
+ for(const body of [
+  {email:'custom@example.test',role:'checkit_admin',custom_role_id:'70000000-0000-0000-0000-000000000001'},
+  {email:'custom@example.test',role:'field_operator',custom_role_id:'bad-role'},
+ ]){
+  setup();const result=await invoke(body);assert.equal(result.statusCode,400);assert.equal(emails().length,0);
+ }
+});
+
+test('regular admins cannot select a custom role and omitted invite roles default to Admin',async()=>{
+ setup();const denied=await invoke({email:'custom@example.test',role:'field_operator',custom_role_id:'70000000-0000-0000-0000-000000000001'});
+ assert.equal(denied.statusCode,403);assert.equal(emails().length,0);
+ setup();const sent=await invoke({email:'default@example.test'});assert.equal(sent.statusCode,200);
+ assert.equal(emails()[0].body.data.role,'admin');
 });

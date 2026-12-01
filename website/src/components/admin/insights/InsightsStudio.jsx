@@ -6,7 +6,7 @@ import { REPORT_METRICS, getDecisionQuestion, loadReportVersion, runReportComman
 import {
   applyTextDraftsToLayout, createSingleFlightTask, decodeReportLayout,
   getCheckpointDocMeta, getComparableReportState, hasSelectionValue,
-  inferReportModeFromLayout, normalizeReportPageCount, normalizeStudioRole,
+  inferReportModeFromLayout, normalizeReportPageCount, resolveReportRole,
   requireReportReady, saveReportRecord, removeReportDataNotes,
 } from './ReportSafety.js';
 import { sanitizeReportHtml } from './ReportHtml.js';
@@ -1351,7 +1351,8 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
           .maybeSingle();
         if (roleError) throw roleError;
 
-        if (isMounted) setCurrentProfileRole(normalizeStudioRole(profile?.role));
+        const verifiedRole = await resolveReportRole(supabase, profile?.role);
+        if (isMounted) setCurrentProfileRole(verifiedRole);
       } catch {
         if (isMounted) {
           setCurrentProfileRole('viewer');
@@ -5058,7 +5059,7 @@ const InsightsStudio = () => {
             .eq('id', userResult.user.id)
             .maybeSingle();
           if (roleError) throw roleError;
-          setCurrentUserRole(normalizeStudioRole(profile?.role));
+          setCurrentUserRole(await resolveReportRole(supabase, profile?.role));
         } else {
           setCurrentUserRole('viewer');
         }

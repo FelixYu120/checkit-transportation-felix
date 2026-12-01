@@ -38,6 +38,12 @@ export function createTeamRemovalHandler(callSupabase) {
       if (await callSupabase('/rest/v1/rpc/portal_account_ready', {method:'POST',token,body:{}}) !== true) {
         return res.status(403).json({ error: 'Complete sign-in before removing a member.' });
       }
+      const profiles = await callSupabase('/rest/v1/profile', {
+        token, query: { id: `eq.${user.id}`, select: 'id,role', limit: '1' },
+      });
+      if (profiles?.[0]?.id !== user.id || profiles[0].role !== 'checkit_admin') {
+        return res.status(403).json({ error: 'Only System Admins can remove members.' });
+      }
       const prepared = await callSupabase('/rest/v1/rpc/prepare_team_account_removal', {
         method: 'POST', token, body: { target_profile_id: memberId },
       });

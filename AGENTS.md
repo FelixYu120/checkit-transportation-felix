@@ -1,10 +1,12 @@
 # Product preferences
 
+- Teams has two protected admin levels: System Admin (CheckIt-only global access) and institution Admin. Members use reusable institution-defined custom roles; per-person location scope is independent. Groups remain labels. Occupancy uses campuses/buildings and Traffic uses areas/lanes in the UI. Never promote existing members automatically.
+
 - Edit team roles inside the member profile dialog, with Save beside Resend invite. Keep role dropdowns and save controls off team cards.
 
 - Teams uses one invite form that accepts multiple emails by default, with no Bulk invite mode. Keep role descriptions out of the dialog. Use the shared app typography and consistent control spacing. Missing team-control backend functions must fail closed with a clear setup state.
 
-- Institution admins may assign campuses/buildings (areas/corridors in Transportation) only within their institution and their own grants. Groups such as Library, Transportation and Facilities organize people and never grant access. Keep invite quotas shared across instances and bulk/single/resend paths.
+- Regular Admins have invite-only Teams authority: no role selector, custom-role management, member removal, or member scope/group editing. Their invitations create Admins in their own institution with server-inherited location limits. Only CheckIt/System Admins choose admin levels and manage custom roles and member scopes. Groups such as Library, Transportation and Facilities organize people and never grant access. Keep invite quotas shared across instances and bulk/single/resend paths.
 
 - Use “Locations” in the directory heading, counts, search, states, and back-arrow tooltip/accessibility label on both platforms. Do not show Occupancy or Transportation tags on cards. Internal institute IDs, routes and permissions stay unchanged.
 

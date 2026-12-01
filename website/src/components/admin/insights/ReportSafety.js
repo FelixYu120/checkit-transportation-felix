@@ -135,3 +135,12 @@ export const requireReportReady = async (element, timeoutMs = 8000) => {
     throw new Error('Charts are still loading. Try again once they finish.');
   }
 };
+
+// Presentation follows the same live capabilities enforced by report RPCs/RLS.
+export async function resolveReportRole(client, role) {
+  const normalized = normalizeStudioRole(role);
+  if (normalized !== 'field_operator') return normalized;
+  const { data, error } = await client.rpc('team_permission_status');
+  if (error || !Array.isArray(data?.permissions) || !data.permissions.includes('analytics.read')) throw new Error('Report permissions could not be verified.');
+  return data.permissions.includes('reports.manage') ? normalized : 'viewer';
+}

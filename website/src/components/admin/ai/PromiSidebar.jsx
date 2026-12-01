@@ -10,15 +10,36 @@ const PromiSidebar = ({ floorId }) => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const requestVersion = useRef(0);
+  const [canUsePromi, setCanUsePromi] = useState(false);
   useEffect(() => {
+    let active = true;
+    const loadAccess = async () => {
+      try {
+        const { data: identity, error: authError } = await supabase.auth.getUser();
+        if (authError || !identity?.user?.id) throw new Error('Sign in first.');
+        const { data: profile, error } = await supabase.from('profile').select('role,assigned_institute').eq('id', identity.user.id).maybeSingle();
+        if (error) throw error;
+        let allowed = profile?.role === 'checkit_admin' || (['admin','checkit_field_operator'].includes(profile?.role) && Boolean(profile?.assigned_institute));
+        if (profile?.role === 'field_operator') {
+          const result = await supabase.rpc('team_permission_status');
+          if (result.error) throw result.error;
+          allowed = Array.isArray(result.data?.permissions) && result.data.permissions.includes('assistant.use');
+        }
+        if (active) setCanUsePromi(allowed);
+      } catch { if (active) setCanUsePromi(false); }
+    };
+    void loadAccess();
     const { data } = supabase.auth.onAuthStateChange(() => {
+      setCanUsePromi(false);
+      // Do not await Supabase requests inside its authentication callback.
+      queueMicrotask(loadAccess);
       requestVersion.current += 1;
       setChatHistory([{role:'assistant',content:'Hello, I am Promi! What would you like to know?'}]);
       setInputText('');
       setLoading(false);
       setErrorMessage('');
     });
-    return () => { requestVersion.current += 1; data.subscription.unsubscribe(); };
+    return () => { active = false; requestVersion.current += 1; data.subscription.unsubscribe(); };
   }, []);
   const chatEndRef = useRef(null);
 
@@ -34,7 +55,7 @@ const PromiSidebar = ({ floorId }) => {
 
   const handleSendMessage = async (e) => {
     e.preventDefault();
-    if (!inputText.trim() || loading) return;
+    if (!canUsePromi || !inputText.trim() || loading) return;
     const version = ++requestVersion.current;
     setErrorMessage('');
 
@@ -73,6 +94,8 @@ const PromiSidebar = ({ floorId }) => {
         if (version === requestVersion.current) setLoading(false);
     }
   };
+
+  if (!canUsePromi) return null;
 
   return (
     <div className={`${styles.sidebarWrapper} ${isOpen ? styles.open : styles.closed}`}>

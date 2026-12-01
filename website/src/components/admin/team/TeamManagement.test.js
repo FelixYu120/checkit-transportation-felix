@@ -31,3 +31,23 @@ test('a delivery-service failure stops the batch rather than consuming every rec
   const results=await sendInviteBatch(async()=>{calls++;throw Object.assign(new Error('Sender unavailable'),{status:503});},['a@example.test','b@example.test'],{});
   assert.equal(calls,1);assert.match(results[1].error,/Not sent/);
 });
+
+test('custom role choices are scoped to one institution and only system admins receive admin-level options', async () => {
+  const { teamRoleChoices, invitationRole, validateRoleDefinition } = await import('./TeamManagement.js');
+  const workspace = { custom_roles: [{ id: 'a-role', institute_id: 'a', name: 'Library Manager' }, { id: 'b-role', institute_id: 'b', name: 'Road Analyst' }] };
+  assert.deepEqual(teamRoleChoices(workspace, 'a', 'admin'), []);
+  assert.equal(teamRoleChoices(workspace, 'a', 'checkit_admin').length, 3);
+  assert.equal(teamRoleChoices(workspace, '', 'checkit_admin').length, 0);
+  assert.deepEqual(invitationRole('custom:a-role'), { role: 'field_operator', custom_role_id: 'a-role' });
+  assert.throws(() => invitationRole('field_operator'));
+  assert.throws(() => validateRoleDefinition('System Admin', ['analytics.read']));
+  assert.throws(() => validateRoleDefinition('Forged', ['analytics.read', 'team.manage']));
+  assert.deepEqual(validateRoleDefinition(' Library Analyst ', ['analytics.read','analytics.read']), { name: 'Library Analyst', permissions: ['analytics.read'] });
+});
+
+test('invitation levels are fixed to Admin for regular admins and selectable only by System Admins', async () => {
+  const { teamInviteRoleChoices } = await import('./TeamManagement.js');
+  assert.deepEqual(teamInviteRoleChoices('admin'), [{value:'admin',label:'Admin'}]);
+  assert.deepEqual(teamInviteRoleChoices('checkit_admin').map(role => role.value), ['admin','checkit_admin']);
+  assert.deepEqual(teamInviteRoleChoices('field_operator'), []);
+});

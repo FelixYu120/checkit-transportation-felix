@@ -332,3 +332,14 @@ test('changing sharing access retains a thumbnail when the report content is unc
   assert.equal(studio.state.rpcCalls[0].payload.p_layout_data.thumbnail.src, thumbnail.src);
   assert.equal(studio.state.rpcCalls[0].payload.p_layout_data.thumbnail.revision, thumbnail.revision);
 });
+
+test('a read-only custom role sees shared reports without creation controls despite its internal operator role', async () => {
+  studio.state.role = 'field_operator';
+  studio.state.rolePermissions = ['analytics.read'];
+  studio.state.reports.set('shared', studio.report({ id: 'shared', owner_id: 'colleague', shared_with_emails: ['owner@example.test'] }));
+  await studio.mountLanding();
+  await studio.until(() => document.querySelector('a.openReportButton'));
+  assert.equal(studio.button('Create Solo Insight'), undefined);
+  assert.equal(studio.button('Create Comparison Insight'), undefined);
+  assert.equal(document.querySelector('.deleteReportButton'), null);
+});

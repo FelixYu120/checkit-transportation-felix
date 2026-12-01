@@ -6,10 +6,10 @@ test('role updates use the authorized RPC and require the matching member and ro
   const calls = [];
   const client = {rpc: async (name, input) => {
     calls.push({name, input});
-    return {data:{id:'member',role:'field_operator'},error:null};
+    return {data:{id:'member',role:'field_operator',custom_role_id:'custom-role'},error:null};
   }};
-  assert.equal((await updateTeamMemberRole(client,'member','field_operator')).role, 'field_operator');
-  assert.deepEqual(calls, [{name:'update_team_member_role', input:{target_profile_id:'member', new_role:'field_operator'}}]);
+  assert.equal((await updateTeamMemberRole(client,'member','custom:custom-role')).role, 'field_operator');
+  assert.deepEqual(calls, [{name:'assign_team_custom_role', input:{target_profile_id:'member', target_role_id:'custom-role'}}]);
 });
 
 for (const data of [null, {}, {id:'other',role:'admin'}, {id:'member',role:'viewer'}]) test(`unconfirmed role updates fail: ${JSON.stringify(data)}`, async () => {
@@ -221,8 +221,28 @@ test('team access status annotates only visible members without changing resend 
 test('missing team RPCs report setup required without falling back around authorization',async()=>{
   const calls=[];
   await assert.rejects(fetchTeamWorkspace({rpc:async name=>{calls.push(name);return {error:{code:'PGRST202'}};}}),error=>error.code==='TEAM_SETUP_REQUIRED');
-  assert.deepEqual(calls,['team_workspace']);
+  assert.deepEqual(calls,['team_roles_workspace']);
 });
 test('a permission denial remains distinct from missing setup',async()=>{
   await assert.rejects(fetchTeamWorkspace({rpc:async()=>({error:{code:'42501'}})}),error=>error.code==='TEAM_ACCESS_DENIED');
+});
+
+test('role definitions use the versioned RPC and require an exact confirmed response', async () => {
+  const { saveTeamRole, archiveTeamRole } = await import('./TeamData.js');
+  const input = { id: 'role-a', institute_id: 'a', name: 'Library Manager', permissions: ['analytics.read','locations.manage'], version: 1 };
+  const calls = [];
+  const client = { rpc: async (name, payload) => { calls.push({ name, payload }); return { data: { ...input, version: 2 }, error: null }; } };
+  assert.equal((await saveTeamRole(client, input)).version, 2);
+  assert.equal(calls[0].name, 'save_team_role'); assert.equal(calls[0].payload.expected_version, 1);
+  for (const data of [{ ...input, version: 1 }, { ...input, version: 2, permissions: ['analytics.read'] }, { ...input, id: 'other', version: 2 }]) {
+    await assert.rejects(saveTeamRole({ rpc: async () => ({ data, error: null }) }, input), /could not be confirmed/);
+  }
+  await assert.rejects(archiveTeamRole({ rpc: async () => ({ data: { id: 'other', archived: true }, error: null }) }, input), /could not be confirmed/);
+});
+
+test('workspace requires the custom-role catalog and role IDs cannot be confirmed as an admin level', async () => {
+  const workspace = { institutes: [], locations: [], members: [], can_grant_all: true, custom_roles: [], role_assignments: [] };
+  assert.equal(await fetchTeamWorkspace({ rpc: async name => { assert.equal(name, 'team_roles_workspace'); return { data: workspace, error: null }; } }), workspace);
+  await assert.rejects(fetchTeamWorkspace({ rpc: async () => ({ data: { ...workspace, custom_roles: null }, error: null }) }), /setup is not finished/);
+  await assert.rejects(updateTeamMemberRole({ rpc: async () => ({ data: { id: 'member', role: 'admin', custom_role_id: 'role-a' }, error: null }) }, 'member', 'custom:role-a'), /could not be confirmed/);
 });

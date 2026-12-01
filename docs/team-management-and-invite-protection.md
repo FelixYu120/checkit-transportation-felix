@@ -1,5 +1,7 @@
 # Teams: permissions, locations, groups and invite protection
 
+The pending implementation replaces fixed member-role choices with reusable custom roles beneath System Admin and Admin. Regular Admins will have invite-only Teams authority, with fixed Admin invitations that inherit their location limits. Only System Admins will choose admin levels, edit member roles/scopes, manage templates or remove members. See [custom-team-roles.md](custom-team-roles.md) for the current rules, confirmed hosted setup state and coordinated release. The historical release below documents the previous baseline and does not describe the pending permissions.
+
 Release approved December 1, 2026. Deployment results are recorded separately in `team-controls-release-2026-12-01.md`.
 
 ## Roles

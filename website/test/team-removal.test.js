@@ -6,13 +6,14 @@ const actor = '00000000-0000-0000-0000-000000000001';
 const member = '00000000-0000-0000-0000-000000000002';
 const response = () => ({ statusCode:200, headers:{}, setHeader(k,v){this.headers[k]=v;}, status(v){this.statusCode=v;return this;},json(v){this.payload=v;return this;},end(){return this;} });
 const request = (body={memberId:member}, token='verified-token') => ({method:'POST',headers:token?{authorization:`Bearer ${token}`}:{},body});
-const setup = ({files=[],failAt='',confirmation=true,ready=true}={}) => {
+const setup = ({files=[],failAt='',confirmation=true,ready=true,role='checkit_admin'}={}) => {
   const calls=[];
   return {calls,handler:createTeamRemovalHandler(async(path,options={})=>{
     calls.push({path,...options});
     if(path===failAt) throw Object.assign(new Error('Denied or unavailable'),{status:403});
     if(path==='/auth/v1/user') return {id:actor};
     if(path==='/rest/v1/rpc/portal_account_ready') return ready;
+    if(path==='/rest/v1/profile') return [{id:actor,role}];
     if(path.endsWith('prepare_team_account_removal')) return {target_id:member,personal_objects:files};
     if(path.endsWith('finish_team_account_removal')) return confirmation;
     return [];
@@ -34,8 +35,9 @@ test('actor identity comes from verified Auth, preparation uses caller authority
   assert.equal(calls[0].token,'verified-token');
   assert.equal(calls[1].token,'verified-token');
   assert.equal(calls[2].token,'verified-token');
-  assert.equal(calls[3].token,undefined);
-  assert.deepEqual(calls[3].body,{actor_profile_id:actor,target_profile_id:member});
+  assert.equal(calls[3].token,'verified-token');
+  assert.equal(calls[4].token,undefined);
+  assert.deepEqual(calls[4].body,{actor_profile_id:actor,target_profile_id:member});
   assert.equal(res.headers['Cache-Control'],'no-store');
 });
 test('personal photos are physically removed in bounded batches before account deletion',async()=>{
@@ -56,7 +58,7 @@ test('a storage failure leaves cleanup retryable and never reports account delet
 test('permission rejection cannot delete files or finalize',async()=>{
   const {handler,calls}=setup({failAt:'/rest/v1/rpc/prepare_team_account_removal'});
   const res=response();await handler(request(),res);
-  assert.equal(res.statusCode,403);assert.equal(calls.length,3);
+  assert.equal(res.statusCode,403);assert.equal(calls.length,4);
 });
 test('an unconfirmed finalization or unexpected company file cannot report success',async()=>{
   for(const config of [{confirmation:false},{files:[{bucket_id:'firmware',name:'company.bin'}]}]) {
@@ -76,4 +78,11 @@ for (const ready of [false,null,{},'true']) test(`incomplete sign-in ${JSON.stri
  const {handler,calls}=setup({ready});const res=response();await handler(request(),res);
  assert.equal(res.statusCode,403);assert.equal(calls.length,2);
  assert.equal(calls.some(c=>c.path.includes('removal') || c.path.startsWith('/storage/')),false);
+});
+
+test('regular admins cannot remove a member even with a forged system-admin claim',async()=>{
+ const {handler,calls}=setup({role:'admin'});const res=response();
+ await handler(request({memberId:member,role:'checkit_admin'}),res);
+ assert.equal(res.statusCode,403);
+ assert.equal(calls.some(call=>call.path.endsWith('prepare_team_account_removal')),false);
 });
