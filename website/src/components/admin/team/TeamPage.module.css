@@ -147,7 +147,7 @@
 
 .memberGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 12px;
   width: 100%;
 }
@@ -298,7 +298,8 @@
 .memberText {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1.5rem 1.375rem 1.25rem;
+  grid-template-rows: none;
+  grid-auto-rows: auto;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -951,24 +952,6 @@
   pointer-events: none;
 }
 
-.roleEditor .primaryButton {
-  flex: 0 0 auto;
-  width: auto;
-  min-height: 42px;
-  margin: 0;
-  padding: 0 13px;
-  border-radius: 9px;
-  font-size: .75rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.roleEditor .primaryButton:disabled {
-  background: #edf2ee;
-  color: #7b8e81;
-  opacity: 1;
-}
-
 .roleFeedback {
   margin: 8px 0 0;
   color: var(--checkit-muted, #63756b);
@@ -1012,6 +995,8 @@
   background: #fff1f2;
 }
 
+.saveAccessButton,
+.saveMemberButton,
 .resendInviteButton,
 .editProfileButton {
   display: inline-flex;
@@ -1030,17 +1015,23 @@
   cursor: pointer;
 }
 
+.saveAccessButton:hover:enabled,
+.saveMemberButton:hover:enabled,
 .resendInviteButton:hover:enabled,
 .editProfileButton:hover:enabled {
   background: var(--checkit-green-dark, #28423e);
 }
 
+.saveAccessButton:focus-visible,
+.saveMemberButton:focus-visible,
 .resendInviteButton:focus-visible,
 .editProfileButton:focus-visible {
   outline: 2px solid var(--checkit-green, #34534f);
   outline-offset: 2px;
 }
 
+.saveAccessButton:disabled,
+.saveMemberButton:disabled,
 .resendInviteButton:disabled,
 .removeFromProfileButton:disabled {
   cursor: wait;
@@ -1377,3 +1368,78 @@
     padding: 16px 20px;
   }
 }
+
+/* Team access, organizational groups and invitation batches. */
+.groupFilter { min-height: 40px; max-width: 100%; padding: 0 12px; border: 1px solid var(--checkit-border); border-radius: 8px; background: var(--checkit-panel); color: var(--checkit-ink); font: inherit; }
+.groupBadges { display: flex; flex-wrap: wrap; gap: 5px; }
+.groupBadges:empty { display: none; }
+.groupBadges > span { padding: 3px 6px; border-radius: 5px; background: #edf2ee; color: #52675b; font-size: .6875rem; }
+.memberCard > .memberDetailsButton { grid-column: 1; grid-row: 1; }
+.memberCard > .removeMemberButton { grid-column: 2; grid-row: 1; }
+.memberAccessForm { padding: 0 24px 20px; }
+.accessFields { display: grid; gap: 14px; margin-top: 18px; }
+.accessFields > label, .inviteInstitution { display: grid; gap: 8px; color: var(--checkit-ink); font-size: .8125rem; font-weight: 600; }
+.inviteInstitution { margin-top: 18px; }
+.accessFields .input { min-height: 42px; border-radius: 8px; font-size: .875rem; font-weight: 400; }
+.fieldHint { margin: 0; color: #63756b; font-size: .75rem; line-height: 1.5; font-weight: 400; }
+.memberAccessForm > .fieldHint { margin-top: 12px; }
+.locationChoices { display: grid; gap: 10px; max-height: 190px; overflow-y: auto; margin: 0; padding: 12px; border: 1px solid var(--checkit-border); border-radius: 8px; }
+.locationChoices legend { padding: 0 5px; color: #63756b; font-size: .75rem; }
+.locationChoices label { display: flex; align-items: flex-start; gap: 8px; font-size: .8125rem; line-height: 1.5; }
+.locationChoices input { margin-top: 3px; accent-color: #34524d; }
+.inviteModal textarea.input { padding: 10px 12px; line-height: 1.5; resize: vertical; }
+.batchResults { display: grid; gap: 8px; max-height: 180px; overflow-y: auto; padding: 12px 0; margin: 12px 0 0; list-style: none; font-size: .8125rem; overflow-wrap: anywhere; }
+.batchResults li { color: #9a462a; }
+.batchResults li[data-sent="true"] { color: #34524d; }
+.groupFilter:focus-visible { outline: 2px solid #34524d; outline-offset: 3px; }
+
+/* Shared Teams type scale and spacing across the directory and dialogs. */
+.teamShell, .memberModal {
+  font-family: var(--checkit-font, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.memberModal { font-weight: 400; }
+.teamHeader { margin-bottom: 24px; }
+.memberGrid { gap: 16px; align-items: start; }
+.memberCard { gap: 12px; padding: 20px; }
+.memberText { gap: 6px; }
+.memberName { font-size: .9375rem; font-weight: 600; line-height: 1.4; }
+.memberEmail { font-size: .8125rem; line-height: 1.5; }
+.memberBadges { flex-wrap: wrap; row-gap: 6px; }
+.roleBadge, .invitationBadge, .youBadge, .countPill, .groupBadges > span { font-size: .75rem; line-height: 1.4; font-weight: 500; }
+.inviteTrigger, .groupFilter, .searchField input,
+.memberModal .input, .memberModal button, .memberDetailsFields dd { font-size: .875rem; }
+.groupFilter, .searchField { min-height: 42px; }
+.inviteModal { width: min(560px, calc(100vw - 32px)); }
+.inviteModalHeader, .inviteModalBody, .inviteModalFooter { padding: 20px 24px; }
+.inviteModalHeader h2, .memberDetailsHeader h2 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
+.inviteModalBody { display: grid; gap: 20px; }
+.inviteModalFields { gap: 20px; }
+.accessFields { gap: 16px; margin-top: 0; }
+.memberAccessForm .accessFields { padding-top: 4px; }
+.accessFields > label, .inviteInstitution, .inviteModalField > span:first-child { font-size: .8125rem; font-weight: 500; }
+.inviteInstitution { margin-top: 0; }
+.inviteModalField > .fieldHint { font-size: .75rem; font-weight: 400; line-height: 1.5; }
+.inviteModal textarea.input { min-height: 100px; font: inherit; line-height: 1.5; }
+.inviteModal .inviteSuccess, .inviteModal .inviteError, .batchResults { margin: 0; font-size: .875rem; }
+@media (max-width: 600px) {
+  .teamShell { padding: 24px 16px 40px; }
+  .teamHeader { align-items: flex-start; gap: 16px; }
+  .toolbar { gap: 12px; }
+  .searchField { flex: 1 1 100%; width: 100%; }
+  .groupFilter { width: 100%; }
+  .memberCard { padding: 16px; }
+  .inviteModalHeader, .inviteModalBody, .inviteModalFooter { padding: 18px 20px; }
+}
+
+.controlsNotice { max-width: 1120px; margin: 0 auto 16px; }
+.controlsStatus { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 0; color: var(--checkit-muted, #63756b); font-size: .875rem; line-height: 1.5; }
+.controlsStatus p { flex: 1 1 220px; margin: 0; }
+.retryControls { flex: 0 0 auto; padding: 6px 12px; border: 1px solid var(--checkit-border, #d0dad2); border-radius: 7px; background: transparent; color: var(--checkit-green, #34524d); font: inherit; cursor: pointer; }
+.retryControls:focus-visible { outline: 2px solid #34524d; outline-offset: 2px; }
+.memberControlsStatus { padding: 0 24px 16px; }
+.memberControlsStatus:empty, .controlsNotice:empty { display: none; }
+
+.inviteModalFooter .primaryButton, .inviteModalFooter .cancelButton { font-size: .875rem; }
+.modalHeader h2 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; }

@@ -21,8 +21,13 @@ function setup(options={}) {
     }
     if(path==='/rest/v1/rpc/find_invite_profile_by_email'||(path==='/rest/v1/profile'&&url.searchParams.has('email'))) return json(state.target?[state.target]:[]);
     if(path==='/rest/v1/profile'&&(!options.method||options.method==='GET')) return json([{id:'verified-actor',role:state.role,assigned_institute:state.institute}]);
+    if(path==='/rest/v1/rpc/reserve_team_invitation') {
+      assert.equal(options.headers.Authorization,'Bearer caller-token');
+      return state.quotaError ? json({code:'P0429',message:'Invite limit reached.'},400) : json(state.missingReservation ? null : {id:'reservation-id'});
+    }
     if(path==='/rest/v1/rpc/authorize_invitation_delivery') {
       assert.equal(body.actor_profile_id,'verified-actor');
+      assert.equal(body.invitation_plan_id,'reservation-id');
       return json({setup_required:Boolean(body.target_profile_id)&&!state.completed,delivery_started_at:'2026-11-23T00:00:00Z'});
     }
     if(path.startsWith('/auth/v1/admin/users/')) return json({id:state.target.id,email:state.mismatchedAuth?'other@example.test':state.target.email,email_confirmed_at:state.confirmed?'2026-11-22T00:00:00Z':null});
@@ -48,7 +53,7 @@ async function invoke(body={email:'new@example.test',role:'viewer'},token='calle
   await handler({method:'POST',headers:token?{authorization:`Bearer ${token}`}:{},body},res);
   return res;
 }
-const writes=()=>state.requests.filter(r=>['POST','PATCH','DELETE'].includes(r.options.method)&&!r.path.startsWith('/rest/v1/rpc/authorize')&&r.path!=='/rest/v1/rpc/portal_account_ready');
+const writes=()=>state.requests.filter(r=>['POST','PATCH','DELETE'].includes(r.options.method)&&!r.path.startsWith('/rest/v1/rpc/authorize')&&r.path!=='/rest/v1/rpc/portal_account_ready'&&r.path!=='/rest/v1/rpc/reserve_team_invitation');
 const emails=()=>state.requests.filter(r=>['/auth/v1/invite','/auth/v1/otp'].includes(r.path));
 
 test('invites require a verified authenticated administrator',async()=>{
@@ -172,4 +177,37 @@ test('a password-only MFA-required session cannot send an invitation',async()=>{
 for (const ready of [false, null, {}, 'true']) test(`incomplete sign-in ${JSON.stringify(ready)} cannot send invitations`, async()=>{
  setup({ready}); const res=await invoke();
  assert.equal(res.statusCode,403); assert.equal(emails().length,0); assert.equal(writes().length,0);
+});
+
+test('shared invitation budget rejects sends and resends before email delivery',async()=>{
+  for(const pending of [false,true]) {
+    setup({quotaError:true,...(pending?{target:{id:'pending',email:'new@example.test',role:'viewer',assigned_institute:'ucsd'}}:{})});
+    const result=await invoke();assert.equal(result.statusCode,429);assert.equal(result.headers['Retry-After'],'60');assert.equal(emails().length,0);
+  }
+});
+test('new scoped invitations use a database-validated plan before creating the login',async()=>{
+  setup();const result=await invoke({email:'new@example.test',role:'viewer',access_mode:'selected',locations:[{kind:'campus',id:'library'}],groups:['Library']});
+  assert.equal(result.statusCode,200);
+  const reservation=state.requests.find(request=>request.path==='/rest/v1/rpc/reserve_team_invitation');
+  assert.equal(reservation.body.access_mode,'selected');assert.deepEqual(reservation.body.groups,['Library']);
+  assert.equal(emails()[0].body.data.team_invitation_plan,'reservation-id');
+  assert.ok(state.requests.indexOf(reservation)<state.requests.indexOf(emails()[0]));
+});
+
+test('a missing reservation confirmation never permits new mail or a resend',async()=>{
+  for(const pending of [false,true]) {
+    setup({missingReservation:true,...(pending?{target:{id:'pending',email:'new@example.test',role:'viewer',assigned_institute:'ucsd'}}:{})});
+    const result=await invoke();assert.equal(result.statusCode,503);assert.equal(emails().length,0);
+  }
+});
+test('oversized invitation bodies are rejected before any email',async()=>{
+  setup();const result=await invoke({email:'new@example.test',role:'viewer',groups:['x'.repeat(40000)]});
+  assert.equal(result.statusCode,413);assert.equal(emails().length,0);
+});
+
+test('raw malformed and oversized streamed invitation bodies are bounded before provider calls',async()=>{
+  setup();assert.equal((await invoke('not-json')).statusCode,400);assert.equal(state.requests.length,0);
+  const res={setHeader(){},status(code){this.statusCode=code;return this;},json(payload){this.payload=payload;return this;},end(){return this;}};
+  await rawHandler({method:'POST',headers:{authorization:'Bearer caller-token'},async *[Symbol.asyncIterator](){yield Buffer.alloc(20000,'x');yield Buffer.alloc(20000,'x');}},res);
+  assert.equal(res.statusCode,413);assert.equal(state.requests.length,0);assert.equal(emails().length,0);
 });

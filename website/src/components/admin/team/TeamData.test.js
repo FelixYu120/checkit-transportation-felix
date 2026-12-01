@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { fetchInstitutionTeamMembers, removeTeamMember, inviteTeamMember, updateTeamMemberRole } from "./TeamData.js";
+import { fetchInstitutionTeamMembers, removeTeamMember, inviteTeamMember, updateTeamMemberRole, fetchTeamWorkspace } from "./TeamData.js";
 
 test('role updates use the authorized RPC and require the matching member and role', async () => {
   const calls = [];
@@ -216,4 +216,13 @@ test('team access status annotates only visible members without changing resend 
  assert.equal(result.members.find(member=>member.id==='member').access_status,'awaiting_sign_in');
  assert.equal(result.members.find(member=>member.id==='member').invitation_pending,false);
  assert.equal(result.members.some(member=>member.id==='other-institute'),false);
+});
+
+test('missing team RPCs report setup required without falling back around authorization',async()=>{
+  const calls=[];
+  await assert.rejects(fetchTeamWorkspace({rpc:async name=>{calls.push(name);return {error:{code:'PGRST202'}};}}),error=>error.code==='TEAM_SETUP_REQUIRED');
+  assert.deepEqual(calls,['team_workspace']);
+});
+test('a permission denial remains distinct from missing setup',async()=>{
+  await assert.rejects(fetchTeamWorkspace({rpc:async()=>({error:{code:'42501'}})}),error=>error.code==='TEAM_ACCESS_DENIED');
 });

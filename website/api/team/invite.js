@@ -29,12 +29,21 @@ const getBearerToken = (req) => {
 
 const readJsonBody = async (req) => {
   if (req.body && typeof req.body === "object") return req.body;
-  if (typeof req.body === "string") return JSON.parse(req.body || "{}");
+  if (typeof req.body === "string") {
+    if (Buffer.byteLength(req.body) > 32768) throw Object.assign(new Error("Invitation request is too large."), { status: 413 });
+    try { return JSON.parse(req.body || "{}"); } catch { throw Object.assign(new Error("Invalid invitation request."), { status: 400 }); }
+  }
 
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let bytes = 0;
+  for await (const chunk of req) {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += data.length;
+    if (bytes > 32768) throw Object.assign(new Error("Invitation request is too large."), { status: 413 });
+    chunks.push(data);
+  }
   const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? JSON.parse(raw) : {};
+  try { return raw ? JSON.parse(raw) : {}; } catch { throw Object.assign(new Error("Invalid invitation request."), { status: 400 }); }
 };
 
 export async function callSupabase(path, { method = "GET", token = SUPABASE_SERVICE_KEY, body, query, headers = {} } = {}) {
@@ -131,9 +140,9 @@ async function getInviteAuthUser(profile, email) {
   return user;
 }
 
-async function sendPendingInvitationEmail(user, email, actorId) {
+async function sendPendingInvitationEmail(user, email, actorId, invitationPlanId) {
   const delivery = await callSupabase('/rest/v1/rpc/authorize_invitation_delivery', {
-    method: 'POST', body: { actor_profile_id: actorId, target_profile_id: user.id },
+    method: 'POST', body: { actor_profile_id: actorId, target_profile_id: user.id, invitation_plan_id: invitationPlanId },
   });
   if (delivery.setup_required !== true) {
     throw Object.assign(new Error('User already has an account.'), {status: 409});
@@ -175,9 +184,10 @@ export default async function handler(req, res) {
     }
 
     const body = await readJsonBody(req);
+    if (Buffer.byteLength(JSON.stringify(body || {})) > 32768) return res.status(413).json({ error: "Invitation request is too large." });
     const email = String(body?.email || "").trim().toLowerCase();
     const requestedRole = normalizeRole(body?.role);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ error: "Enter a valid email address." });
     }
 
@@ -207,9 +217,6 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Your profile is not assigned to an institution." });
     }
 
-    const delivery = await callSupabase('/rest/v1/rpc/authorize_invitation_delivery', {
-      method: 'POST', body: { actor_profile_id: currentUser.id },
-    });
     const existingProfile = await getProfileByEmail(email);
     if (existingProfile?.id) {
       if (!isCheckItAdmin && (!assignedInstitute || (existingProfile.assigned_institute && existingProfile.assigned_institute !== assignedInstitute))) {
@@ -223,16 +230,31 @@ export default async function handler(req, res) {
         return res.status(409).json({error: 'Finish removing this account before inviting again.'});
       }
       const authUser = await getInviteAuthUser(existingProfile, email);
-      await sendPendingInvitationEmail(authUser, email, currentUser.id);
+      const reservation = await callSupabase('/rest/v1/rpc/reserve_team_invitation', {
+        method: 'POST', token: accessToken,
+        body: { invite_email: email, invite_role: existingProfile.role, target_institute: existingProfile.assigned_institute,
+          resend_profile_id: existingProfile.id },
+      });
+      if (!reservation?.id) return res.status(503).json({ error: 'Invitation access could not be verified.' });
+      await sendPendingInvitationEmail(authUser, email, currentUser.id, reservation.id);
       return res.status(200).json({ok: true, email, role: normalizeRole(existingProfile.role), redirectTo: new URL('/signup', APP_PUBLIC_URL).href});
     }
 
+    const reservation = await callSupabase('/rest/v1/rpc/reserve_team_invitation', {
+      method: 'POST', token: accessToken,
+      body: { invite_email: email, invite_role: requestedRole, target_institute: assignedInstitute,
+        access_mode: body?.access_mode ?? 'all', locations: body?.locations ?? [], groups: body?.groups ?? [] },
+    });
+    if (!reservation?.id) return res.status(503).json({ error: 'Invitation access could not be verified.' });
+    const delivery = await callSupabase('/rest/v1/rpc/authorize_invitation_delivery', {
+      method: 'POST', body: { actor_profile_id: currentUser.id, target_profile_id: null, invitation_plan_id: reservation.id },
+    });
     const redirectTo = new URL('/signup', APP_PUBLIC_URL).href;
     let invitedUser;
     try {
       invitedUser = await callSupabase('/auth/v1/invite', {
         method: 'POST', query: {redirect_to: redirectTo},
-        body: {email, data: {role: requestedRole, assigned_institute: assignedInstitute, invited_by: currentUser.id}},
+        body: {email, data: {role: requestedRole, assigned_institute: assignedInstitute, invited_by: currentUser.id, team_invitation_plan: reservation.id}},
       });
     } catch (error) {
       // An existing identity must be removed through the removal protocol,
@@ -256,6 +278,10 @@ export default async function handler(req, res) {
     return res.status(200).json({ok: true, email, role: requestedRole, redirectTo});
   } catch (err) {
     console.error("Transportation Invite Error:", err);
+    if (err.code === 'P0429') {
+      res.setHeader('Retry-After', '60');
+      return res.status(429).json({ error: 'Invite limit reached. Wait before trying again.' });
+    }
     const emailLimit = err.code === 'over_email_send_rate_limit';
     const senderMissing = err.code === 'email_address_not_authorized';
     return res.status(senderMissing ? 503 : err.status || 500).json({

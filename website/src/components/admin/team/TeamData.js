@@ -138,7 +138,7 @@ export const removeTeamMember = async (supabase, memberId) => {
   return result;
 };
 
-export const inviteTeamMember = async (supabase, { email, role }) => {
+export const inviteTeamMember = async (supabase, { email, role, assigned_institute, access_mode, locations, groups }) => {
   if (!supabase) {
     throw new Error("The invite service is not available right now.");
   }
@@ -161,7 +161,7 @@ export const inviteTeamMember = async (supabase, { email, role }) => {
         "Content-Type": "application/json",
         Authorization: `Bearer ${accessToken}`
       },
-      body: JSON.stringify({ email: email.trim().toLowerCase(), role })
+      body: JSON.stringify({ email: email.trim().toLowerCase(), role, assigned_institute, access_mode, locations, groups })
     });
   } catch {
     throw new Error("The invite service could not be reached. Make sure the transportation website was redeployed.");
@@ -178,11 +178,13 @@ export const inviteTeamMember = async (supabase, { email, role }) => {
     const responseDetail = responseText && !/<(?:!doctype|html)/i.test(responseText)
       ? responseText.slice(0, 180)
       : "";
-    throw new Error(
+    const error = new Error(
       payload?.error ||
       responseDetail ||
       `Invite service returned HTTP ${response.status}. Check VITE_TEAM_API_URL in Vercel.`
     );
+    error.status = response.status;
+    throw error;
   }
 
   if (payload?.ok !== true) {
@@ -191,3 +193,24 @@ export const inviteTeamMember = async (supabase, { email, role }) => {
 
   return payload;
 };
+
+export async function fetchTeamWorkspace(supabase, canManage = true) {
+  const result = await supabase.rpc(canManage ? 'team_workspace' : 'team_group_directory');
+  const error = result.error;
+  const data = canManage ? result.data : { institutes: [], locations: [], members: result.data, can_grant_all: false };
+  if (error) {
+    if (error.code === 'PGRST202') throw Object.assign(new Error('Location and group setup is not finished for this platform.'), { code: 'TEAM_SETUP_REQUIRED' });
+    if (error.code === '42501') throw Object.assign(new Error('Your session or permissions changed. Sign in again to load team controls.'), { code: 'TEAM_ACCESS_DENIED' });
+    throw new Error('Location and group controls could not load. Try again.');
+  }
+  if (!data || !Array.isArray(data.institutes) || !Array.isArray(data.locations) || !Array.isArray(data.members)) throw new Error('Team access controls are unavailable.');
+  return data;
+}
+export async function updateTeamMemberAccess(supabase, memberId, access) {
+  const { data, error } = await supabase.rpc('update_team_member_access', {
+    target_profile_id: memberId, access_mode: access.access_mode, locations: access.locations, groups: access.groups,
+  });
+  if (error) throw error;
+  if (data?.id !== memberId || data.access_mode !== access.access_mode) throw new Error('Access change could not be confirmed.');
+  return data;
+}

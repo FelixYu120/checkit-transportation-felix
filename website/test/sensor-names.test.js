@@ -15,12 +15,13 @@ const directorySource = readFileSync(new URL('../src/components/admin/data/Senso
   .replace("'../../../sensorHeartbeat.js'", JSON.stringify(new URL('../src/sensorHeartbeat.js', import.meta.url).href))
   .replace("'./SensorNames.js'", JSON.stringify(namesUrl))
   .replace("'./InstituteNames.js'", JSON.stringify(instituteNamesUrl));
-const { fetchSensorDirectory } = await import(asModule(directorySource));
+const { fetchSensorDirectory, fetchSensorById } = await import(asModule(directorySource));
 const routeSource = readFileSync(new URL('../src/components/admin/routing/AdminRouteUtils.jsx', import.meta.url), 'utf8')
   .replace("'../data/InstituteNames.js'", JSON.stringify(instituteNamesUrl));
 const navigationSource = readFileSync(new URL('../src/components/admin/navigation/SidebarData.jsx', import.meta.url), 'utf8')
   .replace("'../data/SensorNames.js'", JSON.stringify(namesUrl))
   .replace("'../data/InstituteNames.js'", JSON.stringify(instituteNamesUrl))
+  .replace("'../../../lib/instituteAccess.js'", JSON.stringify(new URL('../src/lib/instituteAccess.js', import.meta.url).href))
   .replace('"../routing/AdminRouteUtils"', JSON.stringify(asModule(routeSource)))
   .replace('"../data/SensorDirectoryData"', JSON.stringify(asModule(directorySource)));
 const { formatCampusNavigation, filterCampusNavigation } = await import(asModule(navigationSource));
@@ -81,4 +82,26 @@ test('maps fetch names even when the optional heading column is unavailable', as
   assert.equal(rows[0].sensor_id, 'RADAR_ONE');
   assert.ok(client.queries.filter(q => q.table === 'sensors').every(q => q.columns.includes('sensor_name')));
   assert.equal(client.queries.length, 2);
+});
+
+function scopedDirectoryClient({ denied = false } = {}) {
+  const tables=[];
+  return { tables, from(table) {
+    tables.push(table);
+    const result=()=> table==='sensors' ? denied ? {error:{code:'42501',message:'Access denied'}} : {data:null} : {data:[{institute_id:'ucsd',full_name:'UC San Diego'}]};
+    const query={ select(){return query;},order(){return query;},eq(){return query;},in(){return query;},maybeSingle:async()=>result(),then(resolve){const value=result();return Promise.resolve(table==='sensors'&&!denied?{data:[]}:value).then(resolve);} };
+    return query;
+  } };
+}
+test('an empty scoped directory stays empty instead of inventing a legacy sensor',async()=>{
+  const client=scopedDirectoryClient();
+  assert.deepEqual((await fetchSensorDirectory(client,'ucsd')).sensors,[]);
+  assert.ok(!client.tables.includes('ten_minute_summaries'));
+  assert.equal(await fetchSensorById(client,'ucsd','hidden'),null);
+});
+test('denied scoped directories and direct sensor IDs never fall back to generated data',async()=>{
+  const client=scopedDirectoryClient({denied:true});
+  await assert.rejects(fetchSensorDirectory(client,'ucsd'));
+  await assert.rejects(fetchSensorById(client,'ucsd','peppercanyon1'));
+  assert.ok(!client.tables.includes('ten_minute_summaries'));
 });

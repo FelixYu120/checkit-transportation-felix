@@ -351,7 +351,7 @@ const getSensorFromSummaryRows = async (supabase, instituteId, sensorId) => {
   }
 };
 
-export const fetchSensorDirectory = async (supabase, instituteId) => {
+export const fetchSensorDirectory = async (supabase, instituteId, { allowLegacyFallback = false } = {}) => {
   const normalizedInstituteId = normalizeInstituteId(instituteId);
 
   if (USE_LOCAL_DIRECTORY) {
@@ -373,7 +373,7 @@ export const fetchSensorDirectory = async (supabase, instituteId) => {
 
     if (institutesError) throw institutesError;
 
-    if (!sensors?.length) {
+    if (allowLegacyFallback && !sensors?.length) {
       const inferredDirectory = await getDirectoryFromSummaryRows(supabase, normalizedInstituteId);
       const instituteData = instituteId ? (institutes ? [institutes] : []) : (institutes || []);
 
@@ -400,12 +400,13 @@ export const fetchSensorDirectory = async (supabase, instituteId) => {
       })),
     };
   } catch (error) {
+    if (!allowLegacyFallback) throw error;
     console.warn("Using generated sensor directory fallback:", getSupabaseErrorContext(error));
     return getDirectoryFromSummaryRows(supabase, normalizedInstituteId);
   }
 };
 
-export const fetchSensorById = async (supabase, instituteId, sensorId) => {
+export const fetchSensorById = async (supabase, instituteId, sensorId, { allowLegacyFallback = false } = {}) => {
   const normalizedInstituteId = normalizeInstituteId(instituteId);
 
   if (USE_LOCAL_DIRECTORY) {
@@ -434,6 +435,7 @@ export const fetchSensorById = async (supabase, instituteId, sensorId) => {
       wifi_ssid: health.health_wifi_ssid || sensor.wifi_ssid || metadata.wifi_ssid || null,
     });
   } catch (error) {
+    if (!allowLegacyFallback) throw error;
     console.warn("Using generated sensor fallback:", getSupabaseErrorContext(error));
     const inferredSensor = await getSensorFromSummaryRows(supabase, normalizedInstituteId, sensorId);
     if (inferredSensor) return inferredSensor;

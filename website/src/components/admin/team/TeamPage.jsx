@@ -4,8 +4,9 @@ import { PROFILE_UPDATED_EVENT, withProfilePhotos } from "../../Header/ProfilePh
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Check, ChevronDown, ChevronRight, Copy, Mail, Search, Send, Trash2, UserPlus, Users, X } from "lucide-react";
 import supabase from "../../helper/SupabaseClients";
-import { fetchInstitutionTeamMembers, inviteTeamMember, removeTeamMember, updateTeamMemberRole } from "./TeamData";
+import { fetchInstitutionTeamMembers, inviteTeamMember, removeTeamMember, updateTeamMemberRole, fetchTeamWorkspace, updateTeamMemberAccess } from "./TeamData";
 import styles from "./TeamPage.module.css";
+import { TEAM_ROLES, parseInviteEmails, parseTeamGroups, sendInviteBatch } from "./TeamManagement.js";
 
 const matchesSearch = (member, query) => {
   if (!query) return true;
@@ -43,26 +44,27 @@ const normalizeRole = (role) => {
   return normalized === "user" ? "viewer" : normalized;
 };
 
-const MEMBER_ROLES = [
-  { value: "viewer", label: "Viewer" },
-  { value: "field_operator", label: "Field Operator" },
-  { value: "admin", label: "Admin" },
-  { value: "checkit_field_operator", label: "CheckIt Field Operator" },
-  { value: "checkit_admin", label: "CheckIt Admin" },
-];
+const MEMBER_ROLES = TEAM_ROLES;
 
 const getRoleLabel = (role) =>
   MEMBER_ROLES.find((option) => option.value === normalizeRole(role))?.label || "Unknown role";
 
 const INSTITUTION_ADMIN_MANAGEABLE_ROLES = new Set(["field_operator", "viewer", "user"]);
 
-const canManageMember = (currentUserRole, currentUserId, member) => {
+const canManageMember = (currentUserRole, currentUserId, member, workspace) => {
   const normalizedCurrentRole = normalizeRole(currentUserRole);
   const normalizedMemberRole = normalizeRole(member?.role);
   if (normalizedCurrentRole === "checkit_admin") {
     return Boolean(member?.id && member.id !== currentUserId);
   }
 
+  if (!workspace) return false;
+  if (!workspace.can_grant_all) {
+    const grant = workspace.members.find(entry => entry.id === member?.id);
+    const allowed = new Set(workspace.locations.map(place => `${place.kind}:${place.id}`));
+    if (grant?.access_mode !== 'selected' || !grant.locations?.length ||
+      !grant.locations.every(place => allowed.has(`${place.kind}:${place.id}`))) return false;
+  }
   return Boolean(
     normalizedCurrentRole === "admin" &&
     member?.id &&
@@ -78,10 +80,10 @@ const memberAccessLabel = member => {
   return '';
 };
 
-const canResendInvitation = (currentUserRole, currentUserId, member) => Boolean(
+const canResendInvitation = (currentUserRole, currentUserId, member, workspace) => Boolean(
   member?.invitation_pending && member.email && !member.removal_pending &&
   MEMBER_ROLES.some(option => option.value === normalizeRole(member.role)) &&
-  canManageMember(currentUserRole, currentUserId, member)
+  canManageMember(currentUserRole, currentUserId, member, workspace)
 );
 
 const TeamSkeleton = () => (
@@ -101,6 +103,48 @@ const isDialogBackdropEvent = (event) => {
   const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
   return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
 };
+
+const emptyAccess = (all = true) => ({ access_mode: all ? 'all' : 'selected', locations: [], groupsText: '' });
+const placeKey = place => `${place.kind}:${place.id}`;
+const memberGrant = (workspace, id) => workspace?.members.find(member => member.id === id);
+const grantValue = grant => ({ access_mode: grant?.access_mode || 'all', locations: grant?.locations || [], groupsText: (grant?.groups || []).join(', ') });
+function AccessFields({ value, onChange, options, instituteId, allowAll, disabled, role }) {
+  const available = (options || []).filter(place => place.institute_id === instituteId);
+  const global = role === 'checkit_admin';
+  return <div className={styles.accessFields}>
+    <label><span>Location access</span>
+      <select className={styles.input} aria-label="Location access" value={global ? 'all' : value.access_mode} disabled={disabled || global}
+        onChange={event => onChange({ ...value, access_mode: event.target.value, locations: [] })}>
+        <option value="all" disabled={!allowAll}>All locations in this institution</option>
+        <option value="selected">Selected areas / corridors</option>
+      </select>
+    </label>
+    {global && <p className={styles.fieldHint}>CheckIt admins have access across customer locations.</p>}
+    {!global && value.access_mode === 'selected' && <fieldset className={styles.locationChoices} disabled={disabled}>
+      <legend>Choose locations</legend>
+      {available.map(place => <label key={placeKey(place)}>
+        <input type="checkbox" checked={value.locations.some(selected => placeKey(selected) === placeKey(place))}
+          onChange={event => onChange({ ...value, locations: event.target.checked
+            ? [...value.locations, { kind: place.kind, id: place.id }]
+            : value.locations.filter(selected => placeKey(selected) !== placeKey(place)) })} />
+        <span>{place.kind === 'campus' ? 'Area' : place.kind === 'building' ? 'Building' : 'Corridor'}: {place.label}</span>
+      </label>)}
+      {!available.length && <p className={styles.fieldHint}>No assignable locations are available.</p>}
+    </fieldset>}
+    {!global && value.access_mode === 'selected' && <p className={styles.fieldHint}>Selected-location access includes dashboards. Existing saved reports require full location access.</p>}
+    <label><span>Groups</span><input className={styles.input} aria-label="Member groups" placeholder="Library, Transportation, Facilities"
+      value={value.groupsText} disabled={disabled} onChange={event => onChange({ ...value, groupsText: event.target.value })} /></label>
+    <p className={styles.fieldHint}>Separate group names with commas. Groups organize members; location access controls their data.</p>
+  </div>;
+}
+
+function TeamControlsStatus({ workspace, error, onRetry }) {
+  if (workspace) return null;
+  if (!error) return <p className={styles.controlsStatus} role="status">Loading location and group controls…</p>;
+  return <div className={styles.controlsStatus} role="alert"><p>{error}</p>
+    <button type="button" className={styles.retryControls} onClick={onRetry}>Retry</button>
+  </div>;
+}
 
 const TeamPage = () => {
   const [members, setMembers] = useState([]);
@@ -137,6 +181,33 @@ const TeamPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const teamRequest = useRef(0);
+  const [workspace, setWorkspace] = useState(null);
+  const [workspaceError, setWorkspaceError] = useState('');
+  const [workspaceAttempt, setWorkspaceAttempt] = useState(0);
+  const [groupFilter, setGroupFilter] = useState('');
+  const [inviteResults, setInviteResults] = useState([]);
+  const [inviteInstitution, setInviteInstitution] = useState('');
+  const [inviteAccess, setInviteAccess] = useState(emptyAccess());
+  const [accessDraft, setAccessDraft] = useState(emptyAccess());
+  const [accessFeedback, setAccessFeedback] = useState(null);
+  const [savingAccess, setSavingAccess] = useState(false);
+  const accessRequest = useRef(false);
+  const inviteRequest = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    setWorkspace(null); setWorkspaceError('');
+    if (!currentUserId) return;
+    fetchTeamWorkspace(supabase, ['admin', 'checkit_admin'].includes(currentUserRole)).then(data => {
+      if (active) { setWorkspace(data); setInviteAccess(emptyAccess(data.can_grant_all)); }
+    }).catch(error => { if (active) setWorkspaceError(error.message || 'Location and group controls could not load.'); });
+    return () => { active = false; };
+  }, [currentUserId, currentUserRole, workspaceAttempt, institutionId]);
+
+  useEffect(() => {
+    setAccessDraft(grantValue(memberGrant(workspace, activeMember?.id)));
+  }, [activeMember?.id, workspace]);
+
 
   useEffect(() => {
     let isMounted = true;
@@ -228,7 +299,7 @@ const TeamPage = () => {
     const dialog = inviteDialogRef.current;
     if (inviteOpen && dialog && !dialog.open) {
       dialog.showModal();
-      dialog.querySelector('input[type="email"]')?.focus();
+      dialog.querySelector('#team-invite-emails')?.focus();
     }
   }, [inviteOpen]);
 
@@ -244,7 +315,7 @@ const TeamPage = () => {
   });
 
   const closeMemberDetails = () => {
-    if (roleRequestRef.current) return;
+    if (roleRequestRef.current || accessRequest.current) return;
     memberDialogRef.current?.close();
     setActiveMember(null);
     setResendFeedback(null);
@@ -254,13 +325,13 @@ const TeamPage = () => {
 
   const normalizedSearch = searchTerm.trim().toLowerCase();
   const filteredMembers = useMemo(
-    () => sortMembersAlphabetically(members.filter((member) => matchesSearch(member, normalizedSearch))),
-    [members, normalizedSearch]
+    () => sortMembersAlphabetically(members.filter((member) => matchesSearch(member, normalizedSearch) && (!groupFilter || memberGrant(workspace, member.id)?.groups?.includes(groupFilter)))),
+    [members, normalizedSearch, groupFilter, workspace]
   );
 
   const memberCountLabel = `${filteredMembers.length} ${filteredMembers.length === 1 ? "member" : "members"}`;
   const selectedMemberName = String(selectedMember?.full_name || selectedMember?.email || "this member").trim();
-  const canEditSelectedMember = canManageMember(currentUserRole, currentUserId, selectedMember);
+  const canEditSelectedMember = canManageMember(currentUserRole, currentUserId, selectedMember, workspace);
   const removalNameMatches = confirmationName.trim() === selectedMemberName;
   const canInviteMembers = ["checkit_admin", "admin"].includes(normalizeRole(currentUserRole));
   const inviteRoles = MEMBER_ROLES.filter((option) => (
@@ -268,12 +339,28 @@ const TeamPage = () => {
     (normalizeRole(currentUserRole) === "admin" && ["viewer", "field_operator"].includes(option.value))
   ));
   const canEditActiveRole = Boolean(activeMember && !activeMember.removal_pending &&
-    canManageMember(currentUserRole, currentUserId, activeMember));
+    canManageMember(currentUserRole, currentUserId, activeMember, workspace));
   const selectedRole = roleDraft || normalizeRole(activeMember?.role);
-
+  const selectedInstitute = inviteInstitution || members.find(member => member.id === currentUserId)?.assigned_institute || (institutionId !== 'all' ? institutionId : '');
+  const groupOptions = [...new Set(['Library', 'Transportation', 'Facilities', ...(workspace?.members.flatMap(member => member.groups || []) || [])])].sort();
+  const accessChanged = JSON.stringify(accessDraft) !== JSON.stringify(grantValue(memberGrant(workspace, activeMember?.id)));
+  const saveAccess = async event => {
+    event.preventDefault();
+    if (accessRequest.current || roleRequestRef.current || resendRequestRef.current || !canEditActiveRole || !workspace || !accessChanged) return;
+    accessRequest.current = true; setSavingAccess(true); setAccessFeedback(null);
+    const id = activeMember.id;
+    try {
+      const global = activeMember.role === 'checkit_admin';
+      const saved = await updateTeamMemberAccess(supabase, id, { access_mode: global ? 'all' : accessDraft.access_mode,
+        locations: global || accessDraft.access_mode === 'all' ? [] : accessDraft.locations, groups: parseTeamGroups(accessDraft.groupsText) });
+      setWorkspace(current => current ? { ...current, members: [...current.members.filter(member => member.id !== id), saved] } : current);
+      setAccessFeedback({ message: 'Access and groups updated' });
+    } catch (error) { setAccessFeedback({ error: error.message || 'Access could not be updated.' }); }
+    finally { accessRequest.current = false; setSavingAccess(false); }
+  };
   const saveMemberRole = async (event) => {
     event.preventDefault();
-    if (roleRequestRef.current || resendRequestRef.current || !canEditActiveRole ||
+    if (roleRequestRef.current || accessRequest.current || resendRequestRef.current || !canEditActiveRole ||
       selectedRole === normalizeRole(activeMember.role)) return;
     if (!inviteRoles.some(option => option.value === selectedRole)) return;
     const memberId = activeMember.id;
@@ -309,8 +396,8 @@ const TeamPage = () => {
   };
 
   const openRemoveConfirmation = (member) => {
-    if (roleRequestRef.current) return;
-    if (!canManageMember(currentUserRole, currentUserId, member)) return;
+    if (roleRequestRef.current || accessRequest.current) return;
+    if (!canManageMember(currentUserRole, currentUserId, member, workspace)) return;
     closeMemberDetails();
     setRemovalMessage("");
     setSelectedMember(member);
@@ -357,7 +444,7 @@ const TeamPage = () => {
   };
 
   const resendInvite = async (member) => {
-    if (roleRequestRef.current || resendRequestRef.current || !canResendInvitation(currentUserRole, currentUserId, member)) return;
+    if (roleRequestRef.current || accessRequest.current || resendRequestRef.current || !canResendInvitation(currentUserRole, currentUserId, member, workspace)) return;
     resendRequestRef.current = member.id;
     setResendingMemberId(member.id);
     setResendFeedback(null);
@@ -405,32 +492,31 @@ const TeamPage = () => {
 
   const sendInvite = async (event) => {
     event.preventDefault();
-    const email = inviteEmail.trim().toLowerCase();
-    if (!canInviteMembers || inviteLoading || !email) return;
-    if (!inviteRoles.some((option) => option.value === inviteRole)) {
-      setInviteError("Choose a role you can assign.");
-      return;
-    }
-
-    setInviteLoading(true);
-    setInviteError("");
-    setInviteMessage("");
-
+    if (!canInviteMembers || inviteRequest.current || !workspace) return;
+    if (!inviteRoles.some(option => option.value === inviteRole)) { setInviteError('Choose a role you can assign.'); return; }
+    let emails, groups;
     try {
-      await inviteTeamMember(supabase, { email, role: inviteRole });
-      setInviteMessage("Invited");
-      setInviteEmail("");
-      setInviteRole("viewer");
-      try {
-        await refreshMembers();
-      } catch (refreshError) {
-        console.warn("Team list refresh failed after invitation:", refreshError);
-      }
-    } catch (err) {
-      setInviteError(err.message || "Invite could not be sent.");
-    } finally {
-      setInviteLoading(false);
-    }
+      emails = parseInviteEmails(inviteEmail); groups = parseTeamGroups(inviteAccess.groupsText);
+      if (!selectedInstitute) throw new Error('Choose an institution.');
+      if (inviteRole !== 'checkit_admin' && inviteAccess.access_mode === 'selected' && !inviteAccess.locations.length) throw new Error('Choose at least one location.');
+    } catch (error) { setInviteError(error.message); return; }
+    inviteRequest.current = true;
+    setInviteLoading(true); setInviteError(''); setInviteMessage(''); setInviteResults([]);
+    try {
+      const options = { role: inviteRole, assigned_institute: selectedInstitute,
+        access_mode: inviteRole === 'checkit_admin' ? 'all' : inviteAccess.access_mode,
+        locations: inviteRole === 'checkit_admin' || inviteAccess.access_mode === 'all' ? [] : inviteAccess.locations, groups };
+      const results = await sendInviteBatch(invitation => inviteTeamMember(supabase, invitation), emails, options);
+      const multiple = emails.length > 1;
+      setInviteResults(multiple ? results : []);
+      const failed = results.filter(result => !result.sent);
+      const sent = results.length - failed.length;
+      if (sent) setInviteMessage(multiple ? `${sent} invited` : 'Invited');
+      if (!multiple && !failed.length) setInviteRole('viewer');
+      if (failed.length && !multiple) setInviteError(failed[0].error);
+      setInviteEmail(failed.map(result => result.email).join('\n'));
+      if (sent) { try { await refreshMembers(); } catch { /* Delivery is already confirmed. */ } }
+    } finally { inviteRequest.current = false; setInviteLoading(false); }
   };
 
   return (
@@ -442,9 +528,9 @@ const TeamPage = () => {
         </div>
         <div className={styles.headerActions}>
           {canInviteMembers ? (
-            <button className={styles.inviteTrigger} type="button" onClick={openInviteModal} aria-label="Invite member">
+            <button className={styles.inviteTrigger} type="button" onClick={openInviteModal} aria-label="Invite members">
               <UserPlus size={16} aria-hidden="true" />
-              <span>Invite member</span>
+              <span>Invite members</span>
             </button>
           ) : null}
         </div>
@@ -466,8 +552,14 @@ const TeamPage = () => {
             aria-label="Search members by name or email"
           />
         </div>
+        {workspace && <select className={styles.groupFilter} aria-label="Filter by group" value={groupFilter} onChange={event => setGroupFilter(event.target.value)}>
+          <option value="">All groups</option>{groupOptions.map(group => <option key={group} value={group}>{group}</option>)}
+        </select>}
       </section>
 
+      {canInviteMembers && !inviteOpen && !activeMember && <div className={styles.controlsNotice}>
+        <TeamControlsStatus workspace={workspace} error={workspaceError} onRetry={() => setWorkspaceAttempt(value => value + 1)} />
+      </div>}
       {removalMessage ? (
         <div
           className={`${styles.removalNotice} ${isRemovalMessageClosing ? styles.removalNoticeClosing : ""}`}
@@ -514,7 +606,7 @@ const TeamPage = () => {
               <button
                 className={styles.memberDetailsButton}
                 type="button"
-                onClick={() => { setResendFeedback(null); setRoleDraft(""); setRoleFeedback(null); setActiveMember(member); }}
+                onClick={() => { setResendFeedback(null); setRoleDraft(""); setRoleFeedback(null); setAccessFeedback(null); setActiveMember(member); }}
                 aria-label={`View details for ${member.full_name || member.email || "member"}`}
                 aria-haspopup="dialog"
               >
@@ -528,11 +620,13 @@ const TeamPage = () => {
                     <span className={styles.roleBadge} data-role={normalizeRole(member.role)} title={getRoleLabel(member.role)}>{getRoleLabel(member.role)}</span>
                     {memberAccessLabel(member) && <span className={styles.invitationBadge}>{memberAccessLabel(member)}</span>}
                   </span>
+                  <span className={styles.groupBadges}>{memberGrant(workspace, member.id)?.groups?.map(group => <span key={group}>{group}</span>)}
+                    {memberGrant(workspace, member.id)?.access_mode === 'selected' && <span>Selected locations</span>}</span>
                   <span className={styles.memberEmail}>{member.email || "No email available"}</span>
                 </span>
                 <ChevronRight className={styles.memberDetailsArrow} size={16} aria-hidden="true" />
               </button>
-              {canManageMember(currentUserRole, currentUserId, member) ? (
+              {canManageMember(currentUserRole, currentUserId, member, workspace) ? (
                 <button
                   className={styles.removeMemberButton}
                   type="button"
@@ -561,7 +655,7 @@ const TeamPage = () => {
         >
           <div className={styles.memberDetailsHeader}>
             <h2 id="team-member-details-title">Member details</h2>
-            <button className={styles.iconButton} type="button" onClick={closeMemberDetails} aria-label="Close member details" disabled={savingRole}>
+            <button className={styles.iconButton} type="button" onClick={closeMemberDetails} aria-label="Close member details" disabled={savingRole || savingAccess}>
               <X size={20} aria-hidden="true" />
             </button>
           </div>
@@ -582,20 +676,15 @@ const TeamPage = () => {
               <dt>Role</dt>
               <dd>
                 {canEditActiveRole ? (
-                  <form className={styles.roleEditor} onSubmit={saveMemberRole} aria-busy={savingRole}>
+                  <form id="team-member-role-form" className={styles.roleEditor} onSubmit={saveMemberRole} aria-busy={savingRole}>
                     <span className={styles.roleSelect}>
                       <select id="team-member-role" aria-label="Member role" className={styles.input}
-                        value={selectedRole} disabled={savingRole || Boolean(resendingMemberId)}
+                        value={selectedRole} disabled={savingRole || savingAccess || Boolean(resendingMemberId)}
                         onChange={event => { setRoleDraft(event.target.value); setRoleFeedback(null); }}>
                         {inviteRoles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                       </select>
                       <ChevronDown size={15} aria-hidden="true" />
                     </span>
-                    <button className={styles.primaryButton} type="submit"
-                      disabled={savingRole || Boolean(resendingMemberId) || selectedRole === normalizeRole(activeMember.role)}>
-                      <Check size={14} aria-hidden="true" />
-                      {savingRole ? "Saving…" : "Save role"}
-                    </button>
                   </form>
                 ) : <span className={styles.roleBadge} data-role={normalizeRole(activeMember.role)}>{getRoleLabel(activeMember.role)}</span>}
                 {roleFeedback && <p className={styles.roleFeedback} role={roleFeedback.error ? "alert" : "status"}>{roleFeedback.error || roleFeedback.message}</p>}
@@ -620,6 +709,15 @@ const TeamPage = () => {
               </dd>
             </div>
           </dl>
+          {canEditActiveRole && workspace && activeMember.assigned_institute && <form className={styles.memberAccessForm} onSubmit={saveAccess}>
+            <AccessFields value={accessDraft} onChange={setAccessDraft} options={workspace.locations} instituteId={activeMember.assigned_institute}
+              allowAll={workspace.can_grant_all} disabled={savingAccess || savingRole || Boolean(resendingMemberId)} role={normalizeRole(activeMember.role)} />
+            {accessFeedback && <p role={accessFeedback.error ? 'alert' : 'status'}>{accessFeedback.error || accessFeedback.message}</p>}
+            <button type="submit" className={styles.saveAccessButton} disabled={savingAccess || savingRole || Boolean(resendingMemberId) || !accessChanged}>{savingAccess ? 'Saving…' : 'Save access'}</button>
+          </form>}
+          {canInviteMembers && <div className={styles.memberControlsStatus}>
+            <TeamControlsStatus workspace={workspace} error={workspaceError} onRetry={() => setWorkspaceAttempt(value => value + 1)} />
+          </div>}
           {activeMember.id === currentUserId ? (
             <div className={styles.memberDetailsFooter}>
               <button className={styles.editProfileButton} type="button" onClick={() => {
@@ -630,23 +728,30 @@ const TeamPage = () => {
                 Edit profile
               </button>
             </div>
-          ) : canManageMember(currentUserRole, currentUserId, activeMember) ? (
+          ) : canManageMember(currentUserRole, currentUserId, activeMember, workspace) ? (
             <div className={styles.memberDetailsFooter}>
               {resendFeedback?.memberId === activeMember.id ? (
                 <p className={styles.resendFeedback} role={resendFeedback.error ? "alert" : "status"}>
                   {resendFeedback.error || resendFeedback.message}
                 </p>
               ) : null}
-              <button className={styles.removeFromProfileButton} type="button" onClick={() => openRemoveConfirmation(activeMember)} disabled={savingRole || resendingMemberId === activeMember.id}>
+              <button className={styles.removeFromProfileButton} type="button" onClick={() => openRemoveConfirmation(activeMember)} disabled={savingRole || savingAccess || resendingMemberId === activeMember.id}>
                 <X size={16} aria-hidden="true" />
                 Remove
               </button>
-              {canResendInvitation(currentUserRole, currentUserId, activeMember) ? (
-                <button className={styles.resendInviteButton} type="button" onClick={() => resendInvite(activeMember)} disabled={savingRole || Boolean(resendingMemberId)}>
+              {canResendInvitation(currentUserRole, currentUserId, activeMember, workspace) ? (
+                <button className={styles.resendInviteButton} type="button" onClick={() => resendInvite(activeMember)} disabled={savingRole || savingAccess || Boolean(resendingMemberId)}>
                   <Send size={16} aria-hidden="true" />
                   {resendingMemberId === activeMember.id ? "Sending..." : "Resend invite"}
                 </button>
               ) : null}
+              {canEditActiveRole && (
+                <button className={styles.saveMemberButton} type="submit" form="team-member-role-form"
+                  disabled={savingRole || savingAccess || Boolean(resendingMemberId) || selectedRole === normalizeRole(activeMember.role)}>
+                  <Check size={16} aria-hidden="true" />
+                  {savingRole ? "Saving…" : "Save"}
+                </button>
+              )}
             </div>
           ) : null}
         </dialog>
@@ -750,7 +855,7 @@ const TeamPage = () => {
                 <div className={styles.inviteIcon}>
                   <UserPlus size={17} aria-hidden="true" />
                 </div>
-                <h2 id="team-invite-title">Invite member</h2>
+                <h2 id="team-invite-title">Invite members</h2>
               </div>
               <button className={styles.iconButton} type="button" onClick={closeInviteModal} aria-label="Close" disabled={inviteLoading}>
                 <X size={18} aria-hidden="true" />
@@ -760,17 +865,11 @@ const TeamPage = () => {
             <div className={styles.inviteModalBody}>
               <div className={styles.inviteModalFields}>
                 <label className={styles.inviteModalField}>
-                  <span>Email</span>
-                  <input
-                    className={styles.input}
-                    type="email"
-                    value={inviteEmail}
-                    disabled={inviteLoading}
-                    onChange={(event) => setInviteEmail(event.target.value)}
-                    placeholder="name@organization.com"
-                    autoComplete="email"
-                    required
-                  />
+                  <span>Email addresses</span>
+                  <textarea id="team-invite-emails" name="emails" className={styles.input} aria-label="Email addresses" rows={3}
+                    value={inviteEmail} disabled={inviteLoading} inputMode="email" autoComplete="off"
+                    onChange={event => setInviteEmail(event.target.value)} placeholder="name@organization.com, another@organization.com" required />
+                  <span className={styles.fieldHint}>Separate emails with commas or new lines. Up to 25 people.</span>
                 </label>
                 <label className={styles.inviteModalField}>
                   <span>Role</span>
@@ -792,6 +891,17 @@ const TeamPage = () => {
                   </span>
                 </label>
               </div>
+              {workspace && <>
+                {currentUserRole === 'checkit_admin' && <label className={styles.inviteInstitution}>Institution
+                  <select className={styles.input} aria-label="Invite institution" value={selectedInstitute} disabled={inviteLoading} onChange={event => { setInviteInstitution(event.target.value); setInviteAccess(current => ({ ...current, locations: [] })); }}>
+                    <option value="">Choose institution</option>{workspace.institutes.map(institute => <option key={institute.id} value={institute.id}>{institute.name}</option>)}
+                  </select>
+                </label>}
+                <AccessFields value={inviteAccess} onChange={setInviteAccess} options={workspace.locations} instituteId={selectedInstitute}
+                  allowAll={workspace.can_grant_all} disabled={inviteLoading} role={inviteRole} />
+              </>}
+              <TeamControlsStatus workspace={workspace} error={workspaceError} onRetry={() => setWorkspaceAttempt(value => value + 1)} />
+              {inviteResults.length > 0 && <ul className={styles.batchResults} aria-label="Invitation results">{inviteResults.map(result => <li key={result.email} data-sent={Boolean(result.sent)}>{result.email}: {result.sent ? 'Invited' : result.error}</li>)}</ul>}
               {inviteMessage ? <div className={styles.inviteSuccess} role="status">{inviteMessage}</div> : null}
               {inviteError ? <div className={styles.inviteError} role="alert">{inviteError}</div> : null}
             </div>
@@ -800,9 +910,9 @@ const TeamPage = () => {
               <button className={styles.cancelButton} type="button" onClick={closeInviteModal} disabled={inviteLoading}>
                 Cancel
               </button>
-              <button className={styles.primaryButton} type="submit" disabled={inviteLoading || !inviteEmail.trim()}>
+              <button className={styles.primaryButton} type="submit" disabled={inviteLoading || !inviteEmail.trim() || !workspace}>
                 <Send size={15} aria-hidden="true" />
-                {inviteLoading ? "Sending..." : "Send invite"}
+                {inviteLoading ? "Sending..." : "Send invites"}
               </button>
             </div>
           </form>

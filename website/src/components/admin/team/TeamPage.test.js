@@ -14,8 +14,9 @@ dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribut
 const fixture = globalThis.__checkitTeamTest = {};
 const reset = () => Object.assign(fixture, {
   currentUserId: "owner", currentUserRole: "admin", loads: 0, removeCalls: [], removalGate: null, removeError: null, failRefresh: false,
-  inviteCalls: [], inviteResult: {ok:true}, inviteError: null, inviteGate: null,
+  inviteCalls: [], inviteFailures: {}, inviteResult: {ok:true}, inviteError: null, inviteGate: null,
   roleCalls: [], roleError: null, roleGate: null, directoryGate: null,
+  grants: [], canGrantAll: true, locationOptions: null, accessCalls: [], accessError: null, workspaceError: null,
   members: [
     { id: "owner", full_name: "Team Owner", email: "owner@example.test", role: "admin", assigned_institute: "institute-a" },
     { id: "member", full_name: "Emily Thompson", email: "emily@example.test", role: "viewer", assigned_institute: "institute-a" },
@@ -47,6 +48,7 @@ const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^
     }
   `);
   else if (specifier === "../../Header/ProfilePhoto.js") target = import.meta.resolve("../../Header/ProfilePhoto.js");
+  else if (specifier === "./TeamManagement.js") target = import.meta.resolve("./TeamManagement.js");
   else if (specifier === "./TeamData") target = asModule(`
     const fixture=globalThis.__checkitTeamTest;
     export const fetchInstitutionTeamMembers=async()=>{
@@ -66,7 +68,18 @@ const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^
       fixture.inviteCalls.push(invitation);
       if(fixture.inviteGate) await fixture.inviteGate;
       if(fixture.inviteError) throw fixture.inviteError;
+      if(fixture.inviteFailures[invitation.email]) throw fixture.inviteFailures[invitation.email];
       return fixture.inviteResult;
+    };
+    export const fetchTeamWorkspace=async()=>{
+      if(fixture.workspaceError) throw fixture.workspaceError;
+      return {institutes:[{id:'institute-a',name:'First Institution'}],can_grant_all:fixture.canGrantAll,
+        locations:fixture.locationOptions || [{kind:'campus',id:'campus-a',label:'Library',institute_id:'institute-a'},{kind:'building',id:'building-a',label:'Library / Main',institute_id:'institute-a'}], members:fixture.grants};
+    };
+    export const updateTeamMemberAccess=async(_client,id,access)=>{
+      fixture.accessCalls.push({id,...access});
+      if(fixture.accessError) throw fixture.accessError;
+      const saved={id,...access};fixture.grants=[...fixture.grants.filter(grant=>grant.id!==id),saved];return saved;
     };
     export const updateTeamMemberRole=async(_client,id,role)=>{
       fixture.roleCalls.push({id,role});
@@ -135,7 +148,7 @@ test('admins save a member role once and update the directory only after confirm
     await act(async()=>release());
     assert.equal(document.querySelector('[aria-label="View details for Emily Thompson"] .roleBadge').textContent,'Field Operator');
     assert.equal(document.querySelector('.roleFeedback').textContent,'Role updated');
-    assert.equal(document.querySelector('.roleEditor [type="submit"]').disabled,true);
+    assert.equal(document.querySelector('.saveMemberButton').disabled,true);
   } finally { release(); }
 });
 
@@ -299,23 +312,23 @@ for (const targetRole of ["admin", "checkit_admin", "checkit_field_operator"]) t
 });
 
 const enterInviteEmail = async value => act(async () => {
-  const input = document.querySelector('.inviteModal input[type="email"]');
-  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, value);
+  const input = document.querySelector('.inviteModal textarea');
+  Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(input, value);
   input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
 });
 const submitInvite = async () => act(async () => document.querySelector('.inviteModal form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
 
 test('a confirmed invitation shows success and leaves a usable native dialog', async () => {
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   assert.equal(document.querySelector('.inviteModal').tagName, 'DIALOG');
   assert.ok(document.querySelector('.inviteModal').open);
-  assert.equal(document.activeElement, document.querySelector('.inviteModal input[type="email"]'));
+  assert.equal(document.activeElement, document.querySelector('.inviteModal textarea'));
   await enterInviteEmail('New@Example.test');
   await submitInvite();
-  assert.deepEqual(fixture.inviteCalls, [{ email: 'new@example.test', role: 'viewer' }]);
+  assert.deepEqual(fixture.inviteCalls, [{ email: 'new@example.test', role: 'viewer', assigned_institute: 'institute-a', access_mode: 'all', locations: [], groups: [] }]);
   assert.equal(document.querySelector('.inviteModal [role="status"]').textContent, 'Invited');
-  assert.equal(document.querySelector('.inviteModal input[type="email"]').value, '');
+  assert.equal(document.querySelector('.inviteModal textarea').value, '');
   assert.equal(document.querySelector('.inviteModal [role="alert"]'), null);
   await click('.inviteModal [aria-label="Close"]');
   assert.equal(document.querySelector('.inviteModal'), null);
@@ -324,7 +337,7 @@ test('a confirmed invitation shows success and leaves a usable native dialog', a
 for (const flag of ['restored', 'reactivated']) test(`existing-account restoration uses the same concise confirmation (${flag})`, async () => {
   fixture.inviteResult = { ok: true, [flag]: true };
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   await enterInviteEmail('returning@example.test');
   await submitInvite();
   const message = document.querySelector('.inviteModal [role="status"]').textContent;
@@ -334,7 +347,7 @@ for (const flag of ['restored', 'reactivated']) test(`existing-account restorati
 test('a directory refresh failure does not turn a delivered invitation into a sending failure', async () => {
   await mount();
   fixture.failRefresh = true;
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   await enterInviteEmail('new@example.test');
   await submitInvite();
   assert.equal(document.querySelector('.inviteModal [role="status"]').textContent, 'Invited');
@@ -345,10 +358,10 @@ test('a directory refresh failure does not turn a delivered invitation into a se
 test('delivery errors keep the email available for retry and never show success', async () => {
   fixture.inviteError = new Error('Supabase admin configuration is missing.');
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   await enterInviteEmail('new@example.test');
   await submitInvite();
-  assert.equal(document.querySelector('.inviteModal input[type="email"]').value, 'new@example.test');
+  assert.equal(document.querySelector('.inviteModal textarea').value, 'new@example.test');
   assert.match(document.querySelector('.inviteModal [role="alert"]').textContent, /configuration is missing/);
   assert.equal(document.querySelector('.inviteModal [role="status"]'), null);
   assert.equal(fixture.loads, 1);
@@ -359,7 +372,7 @@ test('pending invitations cannot be submitted twice or closed mid-request', asyn
   fixture.inviteGate = new Promise(resolve => { release = resolve; });
   try {
     await mount();
-    await click('[aria-label="Invite member"]');
+    await click('[aria-label="Invite members"]');
     await enterInviteEmail('new@example.test');
     await submitInvite();
     await submitInvite();
@@ -394,14 +407,14 @@ test('member roles appear in one directory and in member details, including lega
 
 test('institution admins can select an operator role and invitations reset to Viewer after success', async () => {
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   const select = document.getElementById('team-invite-role');
   assert.equal(select.value, 'viewer');
   assert.deepEqual([...select.options].map(option => option.value), ['viewer', 'field_operator']);
   await enterInviteEmail('operator@example.test');
   await selectInviteRole('field_operator');
   await submitInvite();
-  assert.deepEqual(fixture.inviteCalls, [{ email: 'operator@example.test', role: 'field_operator' }]);
+  assert.deepEqual(fixture.inviteCalls, [{ email: 'operator@example.test', role: 'field_operator', assigned_institute: 'institute-a', access_mode: 'all', locations: [], groups: [] }]);
   assert.equal(select.value, 'viewer');
   assert.equal(document.querySelector('.inviteModal [role="status"]').textContent, 'Invited');
 });
@@ -410,17 +423,17 @@ for (const role of ['admin', 'checkit_field_operator', 'checkit_admin']) test(`C
   fixture.currentUserRole = 'checkit_admin';
   fixture.members[0].role = 'checkit_admin';
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   assert.deepEqual([...document.getElementById('team-invite-role').options].map(option => option.value), ['viewer', 'field_operator', 'admin', 'checkit_field_operator', 'checkit_admin']);
   await enterInviteEmail('member@example.test');
   await selectInviteRole(role);
   await submitInvite();
-  assert.deepEqual(fixture.inviteCalls, [{ email: 'member@example.test', role }]);
+  assert.deepEqual(fixture.inviteCalls, [{ email: 'member@example.test', role, assigned_institute: 'institute-a', access_mode: 'all', locations: [], groups: [] }]);
 });
 
 test('a disallowed role injected into the invite selector is rejected before submission', async () => {
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   await enterInviteEmail('member@example.test');
   const option = document.createElement('option');
   option.value = 'checkit_admin';
@@ -434,13 +447,13 @@ test('a disallowed role injected into the invite selector is rejected before sub
 test('failed invitations preserve the selected role and reopening resets it to Viewer', async () => {
   fixture.inviteError = new Error('Delivery unavailable');
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   await enterInviteEmail('operator@example.test');
   await selectInviteRole('field_operator');
   await submitInvite();
   assert.equal(document.getElementById('team-invite-role').value, 'field_operator');
   await click('.inviteModal [aria-label="Close"]');
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   assert.equal(document.getElementById('team-invite-role').value, 'viewer');
 });
 
@@ -448,13 +461,13 @@ test('viewers cannot open invitations', async () => {
   fixture.currentUserRole = 'viewer';
   fixture.members[0].role = 'viewer';
   await mount();
-  assert.equal(document.querySelector('[aria-label="Invite member"]'), null);
+  assert.equal(document.querySelector('[aria-label="Invite members"]'), null);
 });
 
 
 test('invite dialog cancellation closes cleanly without sending an invitation', async () => {
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   await enterInviteEmail('member@example.test');
   await act(async () => document.querySelector('.inviteModal').dispatchEvent(new dom.window.Event('cancel', { cancelable: true })));
   assert.equal(document.querySelector('.inviteModal'), null);
@@ -507,27 +520,27 @@ const backdropGesture = async (selector, { down = [20, 20], up = down } = {}) =>
 
 test('clicking outside an invite closes it and clears the next invite without sending', async () => {
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   await enterInviteEmail('operator@example.test');
   await selectInviteRole('field_operator');
   await backdropGesture('.inviteModal');
   assert.equal(document.querySelector('.inviteModal'), null);
   assert.equal(fixture.inviteCalls.length, 0);
-  await click('[aria-label="Invite member"]');
-  assert.equal(document.querySelector('.inviteModal input[type="email"]').value, '');
+  await click('[aria-label="Invite members"]');
+  assert.equal(document.querySelector('.inviteModal textarea').value, '');
   assert.equal(document.getElementById('team-invite-role').value, 'viewer');
 });
 
 test('clicks inside dialog padding and drags from inside to outside retain the invite', async () => {
   await mount();
-  await click('[aria-label="Invite member"]');
+  await click('[aria-label="Invite members"]');
   await enterInviteEmail('operator@example.test');
   await backdropGesture('.inviteModal', { down: [110, 110] });
   assert.ok(document.querySelector('.inviteModal[open]'));
   await backdropGesture('.inviteModal', { down: [200, 200], up: [20, 20] });
   assert.ok(document.querySelector('.inviteModal[open]'));
-  await click('.inviteModal input[type="email"]');
-  assert.equal(document.querySelector('.inviteModal input[type="email"]').value, 'operator@example.test');
+  await click('.inviteModal textarea');
+  assert.equal(document.querySelector('.inviteModal textarea').value, 'operator@example.test');
 });
 
 test('outside clicks close profile details and removal confirmation without removing anyone', async () => {
@@ -706,4 +719,98 @@ test('pending signup and awaiting first sign-in have distinct card and member st
  await until(()=>document.querySelector('.invitationBadge')?.textContent==='Awaiting sign-in');
  assert.equal(document.querySelector('.memberInvitationStatus').textContent,'Awaiting sign-in');
  assert.equal(document.querySelector('.resendInviteButton'),null);
+});
+
+
+test('the profile footer Save button submits its role form beside the invitation action', async () => {
+  fixture.members[1].invitation_pending = true;
+  await mount();
+  await click('[aria-label="View details for Emily Thompson"]');
+  const footer = document.querySelector('.memberDetailsFooter');
+  const save = footer.querySelector('.saveMemberButton');
+  assert.equal(save.textContent.trim(), 'Save');
+  assert.ok(footer.querySelector('.resendInviteButton'));
+  assert.equal(save.form, document.querySelector('.roleEditor'));
+  assert.equal(save.disabled, true);
+  await selectRole('field_operator');
+  assert.equal(save.disabled, false);
+  await click('.saveMemberButton');
+  assert.deepEqual(fixture.roleCalls, [{ id: 'member', role: 'field_operator' }]);
+  assert.equal(save.disabled, true);
+});
+
+const changeControl = async (selector, value) => act(async () => {
+  const control=document.querySelector(selector);
+  assert.ok(control,selector);
+  const prototype=control.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:control.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:dom.window.HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype,'value').set.call(control,value);
+  control.dispatchEvent(new dom.window.Event(control.tagName==='SELECT'?'change':'input',{bubbles:true}));
+});
+test('the invite dialog keeps role choices without per-role descriptions',async()=>{
+  await mount();await click('[aria-label="Invite members"]');
+  assert.equal(document.querySelector('[aria-label="Role permissions"]'),null);
+  assert.equal(document.querySelector('.bulkToggle'),null);
+  assert.deepEqual([...document.querySelectorAll('#team-invite-role option')].map(option=>option.value),['viewer','field_operator']);
+});
+test('the regular invite field accepts multiple emails, normalizes duplicates and show partial results while retaining only failed emails',async()=>{
+  fixture.inviteFailures['failed@example.test']=new Error('Invite unavailable');
+  await mount();await click('[aria-label="Invite members"]');
+  await changeControl('textarea[aria-label="Email addresses"]','GOOD@example.test, good@example.test; failed@example.test');
+  await submitInvite();
+  assert.deepEqual(fixture.inviteCalls.map(call=>call.email),['good@example.test','failed@example.test']);
+  assert.equal(document.querySelectorAll('.batchResults li').length,2);
+  assert.equal(document.querySelector('textarea').value,'failed@example.test');
+  assert.match(document.querySelector('.inviteSuccess').textContent,/1 invited/);
+});
+test('role editing stays inside the member profile and saves from its footer',async()=>{
+  await mount();
+  assert.equal(document.querySelectorAll('.memberCard select').length,0);
+  assert.equal(document.querySelector('.memberDetailsDialog'),null);
+  await click('[aria-label="View details for Emily Thompson"]');
+  await changeControl('#team-member-role','field_operator');
+  await click('.saveMemberButton');
+  assert.deepEqual(fixture.roleCalls,[{id:'member',role:'field_operator'}]);
+  assert.match(document.querySelector('.memberDetailsDialog').textContent,/Role updated/);
+  assert.equal(document.querySelectorAll('.memberCard select').length,0);
+});
+test('admins can save selected locations and label-only groups, then filter by group',async()=>{
+  await mount();await click('[aria-label="View details for Emily Thompson"]');
+  await changeControl('.memberAccessForm [aria-label="Location access"]','selected');
+  await click('.memberAccessForm .locationChoices input');
+  await changeControl('.memberAccessForm [aria-label="Member groups"]','Library, Facilities');
+  await act(async()=>document.querySelector('.memberAccessForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})));
+  assert.deepEqual(fixture.accessCalls,[{id:'member',access_mode:'selected',locations:[{kind:'campus',id:'campus-a'}],groups:['Library','Facilities']}]);
+  assert.match(document.querySelector('.memberAccessForm').textContent,/Access and groups updated/);
+  await click('[aria-label="Close member details"]');
+  await changeControl('[aria-label="Filter by group"]','Library');
+  assert.equal(document.querySelectorAll('.memberCard').length,1);
+  assert.match(document.querySelector('.memberCard').textContent,/Emily/);
+});
+
+test('scoped administrators only get management controls for members within their locations',async()=>{
+  fixture.canGrantAll=false;
+  fixture.locationOptions=[{kind:'building',id:'building-a',label:'Library / Main',institute_id:'institute-a'}];
+  fixture.grants=[{id:'member',access_mode:'selected',locations:[{kind:'building',id:'building-a'}],groups:['Library']}];
+  fixture.members[2].role='viewer';
+  await mount();
+  await click('[aria-label="View details for Emily Thompson"]');
+  assert.ok(document.querySelector('#team-member-role'));
+  await click('[aria-label="Close member details"]');
+  await click('[aria-label="View details for Another Admin"]');
+  assert.equal(document.querySelector('#team-member-role'),null);
+  assert.equal(document.querySelector('[aria-label="Remove Another Admin from team"]'),null);
+});
+
+test('missing location/group setup blocks invitations and Retry recovers without discarding emails',async()=>{
+  fixture.workspaceError=new Error('Location and group setup is not finished for this platform.');
+  await mount();await click('[aria-label="Invite members"]');
+  await enterInviteEmail('first@example.test, second@example.test');
+  assert.match(document.querySelector('.inviteModal [role="alert"]').textContent,/setup is not finished/);
+  assert.equal(document.querySelector('.inviteModal button[type="submit"]').disabled,true);
+  await submitInvite();assert.equal(fixture.inviteCalls.length,0);
+  fixture.workspaceError=null;
+  await click('.inviteModal .retryControls');
+  await until(()=>document.querySelector('.inviteModal .accessFields'));
+  assert.equal(document.querySelector('.inviteModal textarea').value,'first@example.test, second@example.test');
+  assert.equal(document.querySelector('.inviteModal button[type="submit"]').disabled,false);
 });
