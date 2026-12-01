@@ -27,10 +27,24 @@ The old invite authorization signature is retired at commit. Apply the bundle on
 - Full current workspace: 496 Occupancy frontend tests; 566 Transportation tests, one existing skip.
 - Isolated matching Teams release, excluding unrelated unpublished navigation changes: 440 Occupancy frontend tests; 516 Transportation tests, one existing skip; 82 Occupancy backend tests.
 - Both exact database installers passed rollback-only authorization regressions against the disposable local database.
-- Changed Teams source passes ESLint. Production build outcomes and hosted deployment status are recorded below.
+- Both isolated production builds passed. Changed Teams source passes ESLint.
 - Browser visual verification was unavailable because no browser session was connected.
 - Release verification sends no real invitation and edits no member role or location assignment.
 
 ## Hosted release status
 
-Publication in progress. Replace this section with the observed commit, database transaction and deployment outcomes; a GitHub push alone is not a verified production deployment.
+- Code pushed to `main`: `c3a5bfd93a02403014dc07871b9baa7d818acd6b`.
+- Vercel production deployment: **success** — https://vercel.com/felixyu120s-projects/checkit-transportation-felix/55Rq67o2hh844Dx9tnm3oeYUZDeL
+- Production site: https://checkit-transportation-felix.vercel.app
+- Database bundle: **applied and committed** to the configured Transportation project after the matching production code succeeded.
+- All three migration-history entries match the exact released source checksums.
+- Verified: workspace/group RPCs installed; private grants/reservations protected by RLS and inaccessible directly to authenticated users; 10 added restrictive Teams policies; role/removal scope guards installed; old delivery entry point denied to service role; new delivery entry point accessible only to service role; anonymous reservations denied.
+- Live `team_workspace` and `team_group_directory` calls without a user session both return HTTP 401 / SQLSTATE 42501.
+- Production homepage returns HTTP 200 and serves `index-Di9CR9iL.js`, matching the isolated release build with the new Teams controls and profile-only role form.
+- Production `/api/team/invite` rejects an anonymous empty request with HTTP 401 (“Sign in before inviting team members.”); no mail is sent.
+- No real invitations, live role edits, or live location-grant changes were made by verification.
+- An authenticated browser walkthrough with a designated test account remains unperformed; no browser session was available.
+
+## Other platform
+
+Occupancy code `568f377` was pushed, but Vercel blocked both its website and API deployments. Its database bundle remains pending to preserve invitations on the old API. Jonathan confirmed Felix will approve/redeploy when available. The Occupancy repository contains its own release record and reviewed database installer.

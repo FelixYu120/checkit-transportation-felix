@@ -1,5 +1,11 @@
 # Product preferences
 
+- Edit team roles inside the member profile dialog, with Save beside Resend invite. Keep role dropdowns and save controls off team cards.
+
+- Teams uses one invite form that accepts multiple emails by default, with no Bulk invite mode. Keep role descriptions out of the dialog. Use the shared app typography and consistent control spacing. Missing team-control backend functions must fail closed with a clear setup state.
+
+- Institution admins may assign campuses/buildings (areas/corridors in Transportation) only within their institution and their own grants. Groups such as Library, Transportation and Facilities organize people and never grant access. Keep invite quotas shared across instances and bulk/single/resend paths.
+
 - Backup notifications belong to each product's own notification bell. Transportation backup-bell integration is on hold; never route its alerts into Occupancy.
 
 - On November 8, 2026, the user put previous-week traffic comparisons on hold. Do not implement them as part of other work. When the user next asks for software or feature suggestions, remind them that this comparison was deferred and can be revisited.

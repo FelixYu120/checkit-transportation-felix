@@ -91,10 +91,11 @@ stop delivery rather than falling back around authorization.
    migrations are installed. Review/apply migrations `20261130080000_multi_institute_admin_access.sql`,
    `20261130090000_checkit_admin_institutes.sql`, then
    `20261130100000_team_management.sql` for each product's own database.
-2. Release the Occupancy cloud backend and Transportation invite handler, followed
-   by both frontends. New handlers require the new RPCs; do not deploy handlers
-   first and expect invitations to continue through an older database. After the
-   migration, old backend deployments also stop sending; coordinate this cutover.
+2. Coordinate the matching invite backend, frontend and database cutover. New
+   handlers temporarily fail closed against an older database; apply the approved
+   installer promptly after confirming the matching production deployment.
+   If deployment is blocked, keep that platform's database cutover pending.
+   Old backends cannot send after the installer retires their delivery signature.
 3. The user explicitly approved the database cutover and matching publication on December 1, 2026. Record each database transaction and deployment result. No real invitations or member-role edits are part of release verification.
 4. Smoke-test one single and one bulk invitation using controlled recipient
    accounts, profile role editing, group filtering and selected-location access.
@@ -111,12 +112,13 @@ boundaries, retryable detached-account removals, and unchanged service reads.
 Frontend tests exercise role guidance, bulk partial results, profile role saves,
 groups/access editing and existing invitation/removal/profile safeguards.
 
-Validation completed locally: both rollback-only database fixtures passed. The
-full suites passed 493 Occupancy frontend tests, 563 Transportation tests (one
-existing skip), and 82 Occupancy backend tests. The final focused team/invite
-suites also passed after the authorization cutover. Both production builds,
-changed-file lint and CSS syntax checks passed. Browser visual QA was unavailable
-because no browser session was connected. See the release record for the hosted database and deployment results.
+Validation of the isolated Teams release passed: 440 Occupancy frontend tests,
+516 Transportation tests (one existing skip), and 82 Occupancy backend tests.
+Both production builds and changed-file Teams lint passed. Both exact database
+installers passed their rollback-only authorization fixtures. The full working
+copies, which also contain unrelated navigation work, passed 496/566 frontend
+tests respectively. Browser visual QA was unavailable because no browser session
+was connected. Hosted outcomes are recorded in the dated release record.
 
 ## Unavailable controls: confirmed cause and targeted repair
 
@@ -154,10 +156,5 @@ client-side permission guess when a backend function is absent.
 - https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
 - https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html
 
-Repair validation: 496 Occupancy frontend tests and 566 Transportation tests
-passed, with one existing Transportation skip. Both targeted installer fixtures,
-both production builds, changed-file lint, stylesheet syntax checks and diff
-whitespace checks passed. The production checks were read-only. Browser visual
-preview remained unavailable because no browser was connected.
-
-Role changes are edited only after opening a member profile, with Save beside Resend invite; team cards show a role badge without editing controls.
+Role changes are edited only after opening a member profile, with Save beside
+Resend invite; team cards show a role badge without editing controls.
