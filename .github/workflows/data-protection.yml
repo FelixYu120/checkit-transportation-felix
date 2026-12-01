@@ -1,0 +1,62 @@
+name: Verified data protection
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 10 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: verified-data-protection
+  cancel-in-progress: false
+jobs:
+  protect:
+    if: ${{ vars.CHECKIT_DATA_PROTECTION_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production-backup
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BACKUP_BUCKET }}
+      CHECKIT_BACKUP_MAX_AGE_HOURS: ${{ vars.CHECKIT_BACKUP_MAX_AGE_HOURS || '26' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install declared backup tools
+        run: |
+          python -m pip install './backend'
+          echo '/usr/lib/postgresql/17/bin' >> "$GITHUB_PATH"
+      - name: Install database CA certificate
+        env:
+          DATABASE_CA_CERT: ${{ secrets.DATABASE_CA_CERT }}
+        run: |
+          test -n "$DATABASE_CA_CERT"
+          mkdir -p "$RUNNER_TEMP/checkit-certs"
+          chmod 700 "$RUNNER_TEMP/checkit-certs"
+          printf '%s\n' "$DATABASE_CA_CERT" > "$RUNNER_TEMP/checkit-certs/database.crt"
+          chmod 600 "$RUNNER_TEMP/checkit-certs/database.crt"
+          echo "PGSSLROOTCERT=$RUNNER_TEMP/checkit-certs/database.crt" >> "$GITHUB_ENV"
+      - name: Back up database and Storage files
+        run: python scripts/backup_project.py
+      - name: Check backup freshness
+        run: python scripts/backup_project.py --check
+      # Transportation's own notification-bell integration is on hold.
+      - name: Record backup failure
+        if: ${{ failure() || cancelled() }}
+        env:
+          CHECKIT_BACKUP_ALERT_WEBHOOK: ${{ secrets.CHECKIT_BACKUP_ALERT_WEBHOOK }}
+        run: python scripts/backup_project.py --alert-only
+      - name: Archive and record verified days
+        if: ${{ vars.CHECKIT_ARCHIVE_ENABLED == 'true' }}
+        env:
+          DATABASE_URL: ${{ secrets.ARCHIVE_DATABASE_URL }}
+          R2_BUCKET: ${{ secrets.R2_ARCHIVE_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ARCHIVE_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_ARCHIVE_SECRET_ACCESS_KEY }}
+        run: python scripts/archive_pending.py

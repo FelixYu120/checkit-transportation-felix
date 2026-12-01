@@ -30,60 +30,7 @@ export const preserveReportThumbnail = async (layout, metadata, thumbnail) => {
   return thumbnail.revision === revision ? { ...layout, thumbnail } : layout;
 };
 
-let databaseTask;
-const thumbnailDatabase = () => {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  databaseTask ||= new Promise(resolve => {
-    const request = indexedDB.open('checkit-report-images', 1);
-    request.onupgradeneeded = () => {
-      const store = request.result.createObjectStore('images', { keyPath: 'key' });
-      store.createIndex('cachedAt', 'cachedAt');
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => resolve(null);
-    request.onblocked = () => resolve(null);
-  });
-  return databaseTask;
-};
-
-export const readCachedReportThumbnail = async key => {
-  try {
-    const db = await thumbnailDatabase();
-    if (!db) return '';
-    return await new Promise(resolve => {
-      const request = db.transaction('images').objectStore('images').get(key);
-      request.onsuccess = () => resolve(request.result?.src || '');
-      request.onerror = () => resolve('');
-    });
-  } catch { return ''; }
-};
-
-export const cacheReportThumbnail = async (key, src) => {
-  try {
-    const db = await thumbnailDatabase();
-    if (!db) return;
-    await new Promise(resolve => {
-      const transaction = db.transaction('images', 'readwrite');
-      const store = transaction.objectStore('images');
-      store.put({ key, src, cachedAt: Date.now() });
-      const count = store.count();
-      count.onsuccess = () => {
-        let excess = count.result - 48;
-        if (excess <= 0) return;
-        const cursor = store.index('cachedAt').openCursor();
-        cursor.onsuccess = () => {
-          if (!cursor.result || excess <= 0) return;
-          cursor.result.delete();
-          excess -= 1;
-          cursor.result.continue();
-        };
-      };
-      transaction.oncomplete = resolve;
-      transaction.onerror = resolve;
-      transaction.onabort = resolve;
-    });
-  } catch { /* The image still works if browser storage is unavailable. */ }
-};
+export { cacheReportThumbnail, readCachedReportThumbnail } from '../../../lib/reportImageCache.js';
 
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 

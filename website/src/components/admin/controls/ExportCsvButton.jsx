@@ -1,25 +1,7 @@
 import React from 'react';
 import { Download } from 'lucide-react';
 import styles from './ExportCsvButton.module.css';
-
-const escapeCsvValue = (value) => {
-    if (value === null || value === undefined) return '';
-    const stringValue = String(value);
-
-    return /[",\n]/.test(stringValue) ? `"${stringValue.replace(/"/g, '""')}"` : stringValue;
-};
-
-const buildCsv = (rows = []) => {
-    if (!rows.length) return '';
-
-    const headers = Object.keys(rows[0]);
-    const lines = [
-        headers.join(','),
-        ...rows.map((row) => headers.map((header) => escapeCsvValue(row[header])).join(',')),
-    ];
-
-    return lines.join('\n');
-};
+import { buildCsv } from '../../../lib/csvExport.js';
 
 const createFilename = (exportLabel) => (
     `${String(exportLabel || 'export')

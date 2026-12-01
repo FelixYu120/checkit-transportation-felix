@@ -213,6 +213,9 @@ function Login({ setIsLoggedIn }) {
                         {loading ? 'Signing in…' : cooldownSeconds > 0 ? `Try again in ${formatPasswordCooldown(cooldownSeconds)}` : 'Sign in'}
                     </button>
                 </form>
+                <p className={styles.accessPrompt}>
+                    Don't have an account? <Link to="/contact" className={styles.textLink}>Request access</Link>
+                </p>
                 <a className={styles.backLink} href="https://checkit.dev">Back to CheckIt</a>
             </div>
         </main>

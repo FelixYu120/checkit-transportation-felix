@@ -68,16 +68,16 @@ def test_export_upload_download_and_immutable_v1(tmp_path, monkeypatch, passage_
     monkeypatch.setattr(exporter, 'upload_file', lambda c,b,p,k,**kwargs: objects.__setitem__(k, p.read_bytes()))
     monkeypatch.setattr(exporter, 'head_object', lambda c,b,k: {'ContentLength': len(objects[k])})
     monkeypatch.setattr(exporter, 'download_object', lambda c,b,k,p: p.write_bytes(objects[k]))
-    result = exporter.archive_day(None, None, 'test', row['sensor_id'], date(2026,8,24), output_root=tmp_path)
+    result = exporter.archive_day(None, None, 'test', row['sensor_id'], date(2026,8,24), output_root=tmp_path, record_manifest=False)
     assert f'schema=v{version}/' in result.object_key
     assert result.uploaded and result.verification_result
     assert result.object_key == traffic_passages_object_key(row['sensor_id'], date(2026,8,24), schema_version=version)
     original = objects.copy()
-    again = exporter.archive_day(None, None, 'test', row['sensor_id'], date(2026,8,24), output_root=tmp_path)
+    again = exporter.archive_day(None, None, 'test', row['sensor_id'], date(2026,8,24), output_root=tmp_path, record_manifest=False)
     assert not again.uploaded
     if version == 1:
         with pytest.raises(ValueError, match='immutable'):
-            exporter.archive_day(None, None, 'test', row['sensor_id'], date(2026,8,24), output_root=tmp_path, overwrite=True)
+            exporter.archive_day(None, None, 'test', row['sensor_id'], date(2026,8,24), output_root=tmp_path, overwrite=True, record_manifest=False)
         assert objects == original
 
 

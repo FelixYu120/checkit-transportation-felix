@@ -239,6 +239,14 @@
     text-decoration: none;
 }
 
+.accessPrompt {
+    margin: 20px 0 0;
+    color: #53685c;
+    font-size: .75rem;
+    line-height: 1.5;
+    text-align: center;
+}
+
 .backLink {
     display: block;
     width: fit-content;

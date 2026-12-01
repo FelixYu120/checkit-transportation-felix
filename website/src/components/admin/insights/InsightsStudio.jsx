@@ -1,3 +1,4 @@
+import { getReportImageCacheGeneration, onReportImageCacheClear, retainReportThumbnails } from '../../../lib/reportImageCache.js';
 import { captureReportSnapshot, getReportSnapshotContext, hasReportSnapshot, refreshReportSnapshots } from './ReportSnapshots.js';
 import { CHART_COLORS, CHART_SERIES_COLORS, CHART_PEOPLE_COLORS } from '../visualizations/ChartTheme.js';
 import ReportWorkspace from './ReportWorkspace.jsx';
@@ -4723,9 +4724,9 @@ const createSavedReportRenderContext = (saved, elements, directory) => {
 };
 
 const REPORT_BATCH_SIZE = 12;
-const reportThumbnailCache = new Map();
 let reportThumbnailQueue = Promise.resolve();
 const reportPreviewDirectories = new Map();
+onReportImageCacheClear(() => reportPreviewDirectories.clear());
 
 const queueReportThumbnail = (task) => {
   const result = reportThumbnailQueue.then(task);
@@ -4790,23 +4791,22 @@ const renderReportThumbnail = async (report, directory, revision, cancelled = ()
 };
 
 const getOrCreateReportThumbnail = async (report, userId, cancelled) => {
+  const generation = getReportImageCacheGeneration();
   const revision = await getReportThumbnailRevision(report);
+  if (cancelled() || generation !== getReportImageCacheGeneration()) return '';
   const key = `${userId}:${report.id}:${revision}`;
   const stored = getCurrentReportThumbnail(report, revision);
   if (stored) return stored;
-  if (reportThumbnailCache.has(key)) return reportThumbnailCache.get(key);
   const cached = await readCachedReportThumbnail(key);
+  if (cancelled() || generation !== getReportImageCacheGeneration()) return '';
   if (cached) return cached;
-  if (cancelled()) return '';
   if (!reportPreviewDirectories.has(userId)) {
     reportPreviewDirectories.set(userId, loadReportPreviewDirectory().catch(error => { reportPreviewDirectories.delete(userId); throw error; }));
   }
   const directory = await reportPreviewDirectories.get(userId);
   const thumbnail = await renderReportThumbnail(report, directory, revision, cancelled);
-  if (cancelled()) return '';
-  await cacheReportThumbnail(key, thumbnail.src);
-  reportThumbnailCache.set(key, thumbnail.src);
-  if (reportThumbnailCache.size > 48) reportThumbnailCache.delete(reportThumbnailCache.keys().next().value);
+  if (cancelled() || generation !== getReportImageCacheGeneration()) return '';
+  await cacheReportThumbnail(key, thumbnail.src, generation);
   return thumbnail.src;
 };
 
@@ -5083,6 +5083,7 @@ const InsightsStudio = () => {
           reportRows = reportRows.map(report => ({ ...report, workflow: byId.get(report.id) }));
         }
         setSavedReportsError('');
+        retainReportThumbnails(userResult?.user?.id || '', reportRows.map(report => report.id));
         setReports(sortReportsByLastSaved(reportRows));
       } catch (err) {
         console.error('Failed to retrieve archived reports:', err.message);

@@ -1,3 +1,4 @@
+import { clearReportImageCache } from '../../lib/reportImageCache.js';
 import { signOutAccount } from './signOut.js';
 
 export const CHECKIT_LANDING_URL = 'https://checkit.dev/';
@@ -12,6 +13,7 @@ export function redirectToLanding(location = window.location) {
 }
 
 export function clearPortalCache(storage) {
+  void clearReportImageCache();
   try {
     const cache = storage ?? window.sessionStorage;
     for (let index = cache.length - 1; index >= 0; index--) {
@@ -23,6 +25,7 @@ export function clearPortalCache(storage) {
 
 export async function leavePortal(client, redirect = redirectToLogin) {
   clearPortalCache();
+  await clearReportImageCache();
   try {
     await client?.auth.signOut({ scope: 'local' });
   } catch { /* Access remains denied even if session cleanup cannot complete. */ }

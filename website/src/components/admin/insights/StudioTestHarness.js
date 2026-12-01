@@ -110,6 +110,7 @@ export async function createStudioHarness() {
   const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^"']+)\3/gm, (match, prefix, clause, quote, specifier) => {
     let target;
     if (['react', 'react-dom', 'react-dom/client', 'react-router-dom'].includes(specifier)) target = import.meta.resolve(specifier);
+    else if (specifier === '../../../lib/reportImageCache.js') target = new URL(specifier, import.meta.url).href;
     else if (specifier === './ReportWorkspace.jsx') target = workspaceModule;
     else if (['./ReportSafety.js', './ReportSnapshots.js', './ReportHtml.js', './ReportEnterprise.js', './ReportThumbnails.js', '../visualizations/ChartTheme.js'].includes(specifier)) target = new URL(specifier, import.meta.url).href;
     else if (specifier.endsWith('.css')) target = asModule('export default new Proxy({}, {get: (_, name) => String(name)});');

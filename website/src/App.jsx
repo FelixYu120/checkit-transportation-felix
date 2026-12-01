@@ -28,7 +28,7 @@ import { DEFAULT_ADMIN_ROUTE } from './components/admin/routing/AdminRouteUtils.
 import styles from "./App.module.css";
 import supabase from "./components/helper/SupabaseClients.jsx";
 import { hasPortalAccess } from './lib/portalAccess.js';
-import { leavePortal, redirectToLanding } from './components/authentication/portalExit.js';
+import { clearPortalCache, leavePortal, redirectToLanding } from './components/authentication/portalExit.js';
 
 // Capture before detectSessionInUrl clears an invite/recovery fragment.
 const supabaseEmailCallback = readEmailCallback(window.location);
@@ -255,6 +255,7 @@ function AppSession() {
         });
 
         const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+            if (event === 'SIGNED_OUT' || event === 'SIGNED_IN') clearPortalCache();
             if (!active) return;
             // Keep the shell hidden until the callback has been persisted and routed.
             if (resolvingCallback || callbackNeedsRedirect) return;

@@ -32,7 +32,7 @@ TABLES_FOR_INVENTORY = (
 def connect(database_url: str, *, autocommit: bool = False) -> Iterator[Connection[Any]]:
     """Open and reliably close a psycopg connection."""
 
-    with psycopg.connect(database_url, autocommit=autocommit, row_factory=dict_row) as connection:
+    with psycopg.connect(database_url, sslmode='verify-full', autocommit=autocommit, row_factory=dict_row) as connection:
         yield connection
 
 

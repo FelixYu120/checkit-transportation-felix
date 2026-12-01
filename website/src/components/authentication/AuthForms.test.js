@@ -102,6 +102,7 @@ import SignupFixture from ${JSON.stringify(createAccountModule)};
 const supabase=globalThis.__authFormTest.client;
 const styles={appLayout:'auth-loading'};
 const clearPromiStorage=()=>{};
+const clearPortalCache=()=>{};
 const supabaseAuthRedirectPath=null;
 const supabaseEmailCallback={hasCallback:false};
 const resolveEmailCallback=client=>client.auth.getSession();

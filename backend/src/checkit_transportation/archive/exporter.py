@@ -11,6 +11,7 @@ from typing import Any
 from psycopg import Connection
 
 from checkit_transportation.archive.verifier import verify_archive
+from checkit_transportation.archive.manifest import record_verified_archive
 from checkit_transportation.storage.parquet import (
     assert_required_columns,
     rows_schema_version,
@@ -66,6 +67,7 @@ def archive_day(
     expected_rows: int | None = None,
     sample_size: int = 10,
     overwrite: bool = False,
+    record_manifest: bool = True,
 ) -> ArchiveResult:
     """Archive and fully verify one day; never mutates Supabase source data."""
 
@@ -106,7 +108,7 @@ def archive_day(
         download_object(r2_client, bucket, object_key, downloaded_path)
         report = verify_archive(rows, local_path, downloaded_path, sample_size=sample_size)
 
-    return ArchiveResult(
+    result = ArchiveResult(
         sensor_id=sensor_id,
         day=day,
         source_row_count=report.source_row_count,
@@ -121,3 +123,7 @@ def archive_day(
         uploaded=uploaded,
         local_path=str(local_path),
     )
+
+    if record_manifest:
+        record_verified_archive(connection, result, dataset='traffic_passages', subject_column='sensor_id', subject=sensor_id, schema_version=version)
+    return result

@@ -42,9 +42,12 @@ async function mount(path, signedIn = true, profile = { role: 'admin', assigned_
         },rpc:async name=>({data:name==='mfa_access_status'?{user_id:fixture().user.id,ready:fixture().accountReady!==false,required:false,verified:false,enrolled:false,...fixture().mfaStatus}:fixture().accountReady!==false,error:fixture().readinessError||null}),from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>fixture().profileLookup?fixture().profileLookup():({data:fixture().profile,error:fixture().profileError||null})})};`;
     } else if (specifier.includes('portalExit')) {
       const target = new URL('../../authentication/portalExit.js', import.meta.url).href;
-      stub = `import {leavePortal as exit,CHECKIT_LANDING_URL,CHECKIT_LOGIN_PATH} from ${JSON.stringify(target)};
+      stub = `import {clearPortalCache,leavePortal as exit,CHECKIT_LANDING_URL,CHECKIT_LOGIN_PATH} from ${JSON.stringify(target)};
+        export {clearPortalCache};
         export const redirectToLanding=()=>globalThis.__checkitRoutingFixture.redirects.push(CHECKIT_LANDING_URL);
         export const leavePortal=(client,redirect)=>exit(client,redirect||(()=>globalThis.__checkitRoutingFixture.redirects.push(CHECKIT_LOGIN_PATH)));`;
+    } else if (specifier.includes('reportImageCache')) {
+      return prefix + JSON.stringify(new URL('../../../lib/reportImageCache.js', import.meta.url).href);
     } else if (specifier.includes('portalAccess')) {
       return prefix + JSON.stringify(new URL('../../../lib/portalAccess.js', import.meta.url).href);
     } else if (specifier.endsWith('.css')) {
