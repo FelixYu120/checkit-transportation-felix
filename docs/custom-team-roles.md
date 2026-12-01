@@ -1,8 +1,9 @@
 # Reusable custom roles and member scope
 
 Prepared for the authorized GitHub release on both platforms on December 1, 2026.
-This is a coordinated application/database change. Hosted database installation
-and service publication remain pending; Felix manages deployment.
+This is a coordinated application/database change. The hosted database updates
+were installed and verified on December 1, 2026. Felix manages service deployment;
+see the database completion record below.
 
 ## Product behavior
 
@@ -114,7 +115,7 @@ cutover or notification-bell work.
 Role creation, edits, deletion, assignment and admin-level changes are recorded
 in a private audit table. Archived templates remain available for audit history.
 
-## Confirmed hosted setup state — December 1, 2026
+## Hosted setup before the database cutover — December 1, 2026
 
 Read-only checks of the configured hosted databases found:
 
@@ -123,12 +124,11 @@ Read-only checks of the configured hosted databases found:
 | Occupancy | `team_workspace` and `team_group_directory` absent; prerequisites `20261130080000`, `20261130090000`, `20261130100000` not recorded | `team_roles_workspace` and `team_permission_status` absent; `20261201010000` not recorded |
 | Transportation | Previous Teams functions and the three prerequisite versions installed | `team_roles_workspace` and `team_permission_status` absent; `20261201010000` not recorded |
 
-The unavailable-controls message is caused by missing database functions. It
-requires the matching database installer **and** matching frontend/API deployment,
-not a website-only redeploy. Occupancy still needs its earlier prerequisite
-release; Felix manages the pending Vercel publication. This task did not change
-production. The new UI calls this state “Team permissions setup is not finished
-for this platform.” and keeps invitation delivery disabled until setup is ready.
+Before the cutover, the unavailable-controls message was caused by missing
+database functions. The prerequisites and custom-role functions are now installed
+on both platforms. Matching frontend/API and separate-service deployments still
+need to be confirmed. The interface fails closed while any required controls are
+unavailable; refresh or retry after the deployment is current.
 
 ## Release
 
@@ -184,9 +184,9 @@ The fixtures make no requests to production services and always roll back local 
 - Interaction checks use DOM-based tests. No signed-in production walkthrough was performed.
 
 The custom-role code is included in this coordinated GitHub release. Hosted
-database updates, service publication and production validation remain pending
-under the release steps above. No production role, membership or location
-assignment was changed here.
+database installation and read-only database verification are complete. Service
+publication and the signed-in production walkthrough remain separate release
+steps. No production role, membership or location assignment was changed here.
 
 
 ## Felix deployment handoff — December 1, 2026
@@ -196,14 +196,51 @@ assignment was changed here.
 2. Deploy both websites and invite APIs, the direct `checkit-brain` service, and
    Occupancy's separate ingestion/provisioning service. A Vercel website/API
    deployment alone does not publish the separate provisioning service.
-3. Coordinate the database cutover with the matching services. Occupancy first
-   needs its reviewed `docs/enable-team-controls.sql` prerequisite bundle once its
-   matching API is available; Transportation already has those prerequisites.
-   Each platform then needs its own `docs/enable-custom-team-roles.sql`.
+3. The database cutover is complete on both platforms. Occupancy's prerequisite
+   bundle and both platform-specific custom-role installers were applied and
+   verified on December 1, 2026. Do not rerun these one-time installers.
 4. Confirm the setup warning clears, regular Admins have fixed Admin invitations
    only, and System Admins can manage custom roles and scopes. Use designated test
    accounts to verify location isolation and denied escalation before announcing
    availability.
 
-The user authorized pushing the code for Felix to deploy. This handoff does not
-record a successful production deployment or an applied custom-role migration.
+The user authorized pushing the code for Felix to deploy and subsequently
+authorized applying the database updates. Database completion is recorded below;
+application deployment is tracked separately.
+
+
+## Hosted database completion — December 1, 2026
+
+The user explicitly authorized this database work. Both platform-specific
+`docs/enable-custom-team-roles.sql` installers committed successfully. Occupancy
+also received its previously missing `docs/enable-team-controls.sql` bundle first.
+All four versions (`20261130080000`, `20261130090000`, `20261130100000`,
+`20261201010000`) are installed and recorded on both databases.
+
+Read-only post-installation checks passed on each configured hosted database:
+
+- Migration-history source checksums match each repository's exact migration files.
+- New workspace and permission-status RPCs exist. Anonymous callers cannot execute
+  the role-management/reservation functions; authenticated entry points remain available.
+- Private role, membership and audit tables have RLS enabled and no direct
+  authenticated-client read/write grants.
+- The shared member-management guard requires System Admin. Admin invitation
+  plans recheck current scope before delivery.
+- The retired two-argument delivery function is unavailable directly to the
+  service role; the checked three-argument function remains service-accessible.
+- Analytics RPCs use caller authority and deny anonymous execution.
+- Aggregate before/after fingerprints match for every existing profile's role and
+  institute assignment. No existing member was assigned a custom role.
+- Each institute has its default read-only Viewer template. No invitations were sent.
+
+Deployment evidence at verification: Transportation's Vercel deployment for
+`8175c7a` reported success. Occupancy's public Teams chunk still served the earlier
+interface, so Felix must confirm publication of `1f07ddf` for both website and API.
+Publication of the direct AI service (`3c6895a`) and Occupancy's separate
+provisioning service remains unverified here. Do not assign custom operational
+roles until their matching services are deployed. No Vercel publication was
+performed by this database task.
+
+If a setup warning remains, refresh/retry the current application. Persistent
+failures need the deployed build and its configured database checked; the two
+reviewed databases no longer lack the required Teams functions.

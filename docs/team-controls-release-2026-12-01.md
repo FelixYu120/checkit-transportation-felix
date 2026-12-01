@@ -48,3 +48,10 @@ The old invite authorization signature is retired at commit. Apply the bundle on
 ## Other platform
 
 Occupancy code `568f377` was pushed, but Vercel blocked both its website and API deployments. Its database bundle remains pending to preserve invitations on the old API. Jonathan confirmed Felix will approve/redeploy when available. The Occupancy repository contains its own release record and reviewed database installer.
+
+## Custom-role database follow-up — December 1, 2026
+
+The new custom-role migration `20261201010000` is applied and verified on both
+platforms. Occupancy also received the three missing Teams prerequisites. See
+`custom-team-roles.md` for the exact verification record and remaining service
+deployment checks. The earlier pending-Occupancy statement above is historical.
