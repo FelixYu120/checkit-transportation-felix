@@ -66,3 +66,15 @@ Migration `20261124020000_team_access_status.sql` records the first server-creat
 ## Immediately expired invitation links
 
 Email scanners can consume one-use confirmation links before the recipient clicks them. The app now waits for **Accept invite** before exchanging a fragment token hash. Recovery email links similarly wait for **Continue**. Updated invite, magic-link and recovery email templates always point to their matching application confirmation page, including when an older API supplies a legacy redirect. Existing `/create-account` and `/set-password` allow-list entries remain supported. These email links no longer use the provider’s consuming GET endpoint. The original 15-minute expiry and single-use rules remain in force. Apply the reviewed email-template updater, publish the website updates, then resend a fresh invitation from Teams and ask the recipient to use the newest email. Previously consumed links cannot be repaired. No real invitations were sent or opened as a test. [Supabase email-prefetch guidance](https://supabase.com/docs/guides/auth/auth-email-templates#email-prefetching)
+
+
+## Authenticator presentation — December 2, 2026
+
+Signup, standalone authentication and embedded profile security use coordinated
+spacing, quiet bordered setup panels, numbered scan/verify steps, a centered QR
+with a white margin, and a centered numeric code field. Backup-device actions
+wrap on small screens; setup keys wrap within their disclosure. Signup's optional
+setup has its own panel with aligned Verify/Cancel actions. Existing enrollment,
+verification, cancellation, secret cleanup and access checks are unchanged.
+Website changes remain local for Felix's normal publication. No browser session
+was available for visual QA; automated interaction checks cover the MFA flows.

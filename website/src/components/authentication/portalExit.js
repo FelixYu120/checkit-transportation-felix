@@ -1,3 +1,4 @@
+import { clearProfilePhotoCache } from '../Header/ProfilePhoto.js';
 import { clearReportImageCache } from '../../lib/reportImageCache.js';
 import { signOutAccount } from './signOut.js';
 
@@ -13,6 +14,7 @@ export function redirectToLanding(location = window.location) {
 }
 
 export function clearPortalCache(storage) {
+  clearProfilePhotoCache();
   void clearReportImageCache();
   try {
     const cache = storage ?? window.sessionStorage;

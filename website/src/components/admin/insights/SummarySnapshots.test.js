@@ -23,6 +23,7 @@ const transformed = await transformWithEsbuild(source, 'SummaryMetrics.jsx', { l
 const code = transformed.code.replace(/(import\s+([\s\S]*?)\s+from\s*)['"]([^'"]+)['"]/g, (match,prefix,clause,specifier) => {
   if (specifier === 'react' || specifier === 'react-dom') return prefix + JSON.stringify(import.meta.resolve(specifier));
   let stub;
+  if (specifier.includes('LoadingIndicator')) return prefix + JSON.stringify(asModule(`import React from ${JSON.stringify(import.meta.resolve('react'))};export default props=>React.createElement('span',{role:'status','aria-label':props.label});`));
   if (specifier.includes('SupabaseClients')) stub = 'export default globalThis.__summarySnapshotClient;';
   else if (specifier.includes('AnalyticsFilterUtils')) stub = `export const applyAnalyticsFilters=rows=>rows;export const applyDateQueryBounds=q=>q;
     export const fetchPaginatedRows=async()=>globalThis.__summarySnapshotRows();export const getDateBounds=()=>({start:new Date('2026-11-01'),end:new Date('2026-11-08')});`;
@@ -80,4 +81,17 @@ if (!occupancy) test('zero movements do not manufacture a measured speed', async
   await settle(()=>captures.length>0);
   assert.equal(captures[0].averageSpeed,null);
   assert.ok(document.body.textContent.includes('—'));
+});
+
+
+test('pending dashboard metrics show a spinner until values are ready', async () => {
+  let release;
+  gate=new Promise(resolve=>{release=resolve;});
+  root=createRoot(document.getElementById('root'));
+  await act(async()=>root.render(React.createElement(Summary,{level:'area',id:'area',timeframe:'weekly',realtime:false,
+    metrics:occupancy?['average']:['total']})));
+  assert.ok(document.querySelector('[data-report-loading="true"] [role="status"]'));
+  await act(async()=>release());
+  await settle(()=>!document.querySelector('[data-report-loading="true"]'));
+  assert.equal(document.querySelector('[role="status"]'),null);
 });

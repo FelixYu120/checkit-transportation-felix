@@ -10,7 +10,7 @@ const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://example.te
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 const fixture = globalThis.__authFormTest = {};
 const account = { id: 'signed-in-user', email: 'user@example.test' };
-const reset = () => Object.assign(fixture, { listeners: new Set(), signupFlow: false, logoutEvents: false, logoutGate: null, onPasswordUpdate: null, navigationOptions: [], failure: null, loginError: null, profileError: null, profileResult: null, setupStatus: {eligible:true,user_id:account.id,remaining_seconds:900}, resetStatus: {eligible:true,user_id:account.id,remaining_seconds:900}, gate: null, sessionError: null, logoutError: null, calls: [], sessionCallback: null, navigations: [], logins: [], resetMfaFactors: [], signupMfaFactors: [], signupEnrollError:null, signupEnrollGate:null, mfaFailure:null, initialSession: { user: account }, inviteProfile: { role: 'viewer', assigned_institute: 'fixture-institution' }, loginSession: { access_token: 'fixture-access-token', user: account } });
+const reset = () => Object.assign(fixture, { listeners: new Set(), signupFlow: false, logoutEvents: false, logoutGate: null, onPasswordUpdate: null, navigationOptions: [], failure: null, loginError: null, profileError: null, profileResult: null, setupStatus: {eligible:true,user_id:account.id,remaining_seconds:900}, resetStatus: {eligible:true,user_id:account.id,remaining_seconds:900}, gate: null, sessionError: null, logoutError: null, calls: [], sessionCallback: null, navigations: [], logins: [], resetMfaFactors: [], signupMfaFactors: [], signupEnrollError:null, signupEnrollGate:null, mfaFailure:null, identity: account, initialSession: { user: account }, inviteProfile: { role: 'viewer', assigned_institute: 'fixture-institution' }, loginSession: { access_token: 'fixture-access-token', user: account } });
 reset();
 fixture.client = {
   rpc: async name => { assert.ok(['invitation_setup_status','password_reset_status','mfa_access_status'].includes(name)); return {data:name==='mfa_access_status'?{user_id:account.id,ready:false,required:fixture.signupMfaFactors.some(f=>f.status==='verified'),enrolled:fixture.signupMfaFactors.some(f=>f.status==='verified'),verified:false}:name==='password_reset_status'?fixture.resetStatus:fixture.setupStatus,error:null}; },
@@ -20,7 +20,7 @@ fixture.client = {
       if (fixture.sessionError) throw fixture.sessionError;
       return { data: { session: fixture.initialSession }, error: null };
     },
-    getUser: async () => ({ data: { user: account }, error: null }),
+    getUser: async () => ({ data: { user: fixture.identity }, error: null }),
     onAuthStateChange: callback => {
       fixture.listeners ||= new Set();
       fixture.listeners.add(callback);
@@ -744,6 +744,7 @@ test('signup fills the verified invitation email and keeps it fixed during edits
   assert.equal(email.value, account.email);
   assert.equal(email.readOnly, true);
   await enter('input[autocomplete$=" username"]', 'other@example.test');
+  assert.equal(email.value, account.email);
   await act(async () => document.querySelector('[aria-label="Show password"]').click());
   assert.equal(email.value, account.email);
   await submit();
@@ -847,4 +848,30 @@ test('network failures do not start a password lockout', async () => {
   await submit();
   assert.equal(document.querySelector('button[type="submit"]').disabled, false);
   assert.match(document.querySelector('[role="alert"]').textContent, /Connection lost/);
+});
+
+for (const changedIdentity of [
+  { id: 'another-invited-user', email: 'another@example.test' },
+  { id: account.id, email: 'changed@example.test' },
+]) test(`signup refuses a changed invitation identity: ${changedIdentity.email}`, async () => {
+  await mount(CreateAccount);
+  await fillSignup();
+  fixture.identity = changedIdentity;
+  fixture.setupStatus = { eligible: true, user_id: changedIdentity.id, remaining_seconds: 900 };
+  await submit();
+  assert.match(document.querySelector('[role="alert"]').textContent, /invitation session has changed/i);
+  assert.equal(fixture.calls.some(call => call.action === 'password' || call.action === 'profile'), false);
+});
+
+test('the sign-in form survives its own authentication event until navigation completes', async () => {
+  const original = window.location.pathname;
+  window.history.replaceState(null, '', '/login');
+  try {
+    fixture.initialSession = null;
+    await mount(AppSession);
+    const instance = document.querySelector('[data-shell-instance]').dataset.shellInstance;
+    await act(async () => fixture.sessionCallback('SIGNED_IN', { user: account }));
+    assert.equal(document.querySelector('[data-authenticated]').dataset.authenticated, 'true');
+    assert.equal(document.querySelector('[data-shell-instance]').dataset.shellInstance, instance);
+  } finally { window.history.replaceState(null, '', original); }
 });

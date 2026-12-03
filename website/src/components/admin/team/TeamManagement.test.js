@@ -22,7 +22,10 @@ test('a rate limit stops the remaining batch and preserves per-email results', a
   assert.deepEqual(calls[0].groups,['Library']);
 });
 test('organizational group labels are trimmed, deduplicated and bounded', () => {
-  assert.deepEqual(parseTeamGroups('Library, Facilities, Library'),['Library','Facilities']);
+  assert.deepEqual(parseTeamGroups(' Library, Library '),['Library']);
+  assert.deepEqual(parseTeamGroups(''),[]);
+  assert.throws(()=>parseTeamGroups('Library, Facilities'),/Choose one group/);
+  assert.deepEqual(parseTeamGroups('Library, Facilities', {allowMultiple:true}),['Library','Facilities']);
   assert.throws(()=>parseTeamGroups('a'.repeat(41)));
 });
 
@@ -34,7 +37,7 @@ test('a delivery-service failure stops the batch rather than consuming every rec
 
 test('custom role choices are scoped to one institution and only system admins receive admin-level options', async () => {
   const { teamRoleChoices, invitationRole, validateRoleDefinition } = await import('./TeamManagement.js');
-  const workspace = { custom_roles: [{ id: 'a-role', institute_id: 'a', name: 'Library Manager' }, { id: 'b-role', institute_id: 'b', name: 'Road Analyst' }] };
+  const workspace = { actor_permissions: ['team.roles.assign'], custom_roles: [{ id: 'a-role', institute_id: 'a', name: 'Library Manager' }, { id: 'b-role', institute_id: 'b', name: 'Road Analyst' }] };
   assert.deepEqual(teamRoleChoices(workspace, 'a', 'admin'), [{value:'custom:a-role',label:'Library Manager'}]);
   assert.equal(teamRoleChoices(workspace, 'a', 'checkit_admin').length, 3);
   assert.equal(teamRoleChoices(workspace, '', 'checkit_admin').length, 0);

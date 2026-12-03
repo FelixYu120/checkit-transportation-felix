@@ -1,0 +1,22 @@
+reset role;
+drop table public.saved_reports cascade;
+drop function public.insights_report_workspace();
+alter table public.rooms add column floor_number integer default 1;
+alter table public.profile add column full_name text default 'Test member';
+create function auth.email() returns text language sql stable as $$ select email from public.profile where id=auth.uid() $$;
+create or replace function public.mfa_access_allowed() returns boolean language sql stable security definer set search_path='' as $$ select current_setting('checkit.test.mfa',true) is distinct from 'false' $$;
+create table public.saved_reports(id uuid primary key default gen_random_uuid(),title text,author text,date text,period text,layout_data jsonb,owner_id uuid references public.profile(id),assigned_institute varchar,shared_with_emails text[] default '{}',shared_access jsonb default '{}',created_at timestamptz default now(),updated_at timestamptz default now());
+alter table public.saved_reports enable row level security;
+grant select,insert,update,delete on public.saved_reports to authenticated;
+create policy reports_select on public.saved_reports for select to authenticated using(owner_id=auth.uid() or lower(auth.email())=any(shared_with_emails));
+create policy reports_insert on public.saved_reports for insert to authenticated with check(owner_id=auth.uid());
+create policy reports_update on public.saved_reports for update to authenticated using(owner_id=auth.uid() or shared_access->>lower(auth.email())='editor') with check(owner_id=auth.uid() or shared_access->>lower(auth.email())='editor');
+create policy reports_delete on public.saved_reports for delete to authenticated using(owner_id=auth.uid());
+create function public.update_saved_report_access(p_report_id uuid,p_shared_with_emails text[],p_shared_access jsonb,p_layout_data jsonb) returns void language plpgsql set search_path='' as $$ begin
+ if auth.uid() is not null and not public.team_has_permission('reports.manage') then raise exception 'Your role does not allow this action.' using errcode='42501'; end if;
+ if auth.uid() is not null and not checkit_private.team_unrestricted(auth.uid()) then raise exception 'Full location access is required for saved reports.' using errcode='42501'; end if;
+ update public.saved_reports set shared_with_emails=p_shared_with_emails,shared_access=p_shared_access,layout_data=p_layout_data where id=p_report_id and owner_id=auth.uid();
+ if not found then raise exception 'Only the report owner can manage sharing.' using errcode='42501';end if;
+end $$;
+revoke all on function public.update_saved_report_access(uuid,text[],jsonb,jsonb) from public,anon;
+grant execute on function public.update_saved_report_access(uuid,text[],jsonb,jsonb) to authenticated;

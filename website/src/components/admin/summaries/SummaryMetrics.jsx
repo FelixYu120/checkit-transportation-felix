@@ -1,3 +1,4 @@
+import LoadingIndicator from '../controls/LoadingIndicator.jsx';
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import supabase from "../../helper/SupabaseClients";
@@ -363,12 +364,6 @@ const SummaryMetrics = ({ level, id, filters, timeframe = 'weekly', metrics: vis
         minWidth: 0,
         overflow: 'hidden'
     };
-    const skeletonStyle = {
-        display: 'block',
-        borderRadius: 999,
-        background: 'linear-gradient(90deg, #edf4f7 0%, #f8fbfc 50%, #edf4f7 100%)',
-    };
-
     const labelStyle = { fontSize: 'clamp(0.62rem, 0.66vw, 0.74rem)', color: '#888', marginBottom: '5px', textTransform: 'uppercase', letterSpacing: '0.05em', lineHeight: 1.2, overflowWrap: 'anywhere' };
     const valueStyle = { fontSize: 'clamp(1.08rem, 1.25vw, 1.42rem)', fontWeight: '700', color: '#333', margin: 0, lineHeight: 1.12, overflowWrap: 'anywhere' };
     const activeConfig = activeDetailKey ? metricConfig[activeDetailKey] : null;
@@ -411,7 +406,7 @@ const SummaryMetrics = ({ level, id, filters, timeframe = 'weekly', metrics: vis
                         if (!groupMetrics.length) return null;
 
                         return (
-                            <section key={group.label || groupMetrics.join('-')} aria-hidden="true">
+                            <section key={group.label || groupMetrics.join('-')} aria-busy="true">
                                 {group.label ? (
                                     <div style={{ color: '#64748b', fontSize: '0.74rem', fontWeight: 800, letterSpacing: '0.08em', marginBottom: 8, textTransform: 'uppercase' }}>
                                         {group.label}
@@ -423,9 +418,8 @@ const SummaryMetrics = ({ level, id, filters, timeframe = 'weekly', metrics: vis
                                 }}>
                                     {groupMetrics.map((metricKey) => (
                                         <div key={metricKey} style={{ ...cardStyle, gap: '10px' }}>
-                                            <span style={{ ...skeletonStyle, height: 12, width: '58%' }} />
-                                            <span style={{ ...skeletonStyle, height: 28, width: '44%' }} />
-                                            <span style={{ ...skeletonStyle, height: 10, width: '34%' }} />
+                                            <span style={labelStyle}>{metricConfig[metricKey]?.label}</span>
+                                            <div style={{...valueStyle,minHeight:28}}><LoadingIndicator size={24} label={`Loading ${metricConfig[metricKey]?.label || 'metric'}`} /></div>
                                         </div>
                                     ))}
                                 </div>
@@ -439,10 +433,9 @@ const SummaryMetrics = ({ level, id, filters, timeframe = 'weekly', metrics: vis
         return (
             <div data-report-loading="true" style={gridStyle}>
                 {selectedVisibleMetrics.map((metricKey) => (
-                    <div key={metricKey} style={{ ...cardStyle, gap: '10px' }} aria-hidden="true">
-                        <span style={{ ...skeletonStyle, height: 12, width: '58%' }} />
-                        <span style={{ ...skeletonStyle, height: 28, width: '44%' }} />
-                        <span style={{ ...skeletonStyle, height: 10, width: '34%' }} />
+                    <div key={metricKey} style={{ ...cardStyle, gap: '10px' }} aria-busy="true">
+                        <span style={labelStyle}>{metricConfig[metricKey]?.label}</span>
+                        <div style={{...valueStyle,minHeight:28}}><LoadingIndicator size={24} label={`Loading ${metricConfig[metricKey]?.label || 'metric'}`} /></div>
                     </div>
                 ))}
             </div>

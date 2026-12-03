@@ -1,3 +1,4 @@
+import LoadingIndicator from '../controls/LoadingIndicator.jsx';
 import { sensorLabelsById } from '../data/SensorNames.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useOutletContext, useParams } from 'react-router-dom';
@@ -277,8 +278,7 @@ const TrafficComparisonPanel = ({ summaries, loading, collegeId }) => {
 
             {loading && comparisonRows.length === 0 && (
                 <div className={styles.comparisonLoading} role="status">
-                    <span className={styles.loadingSpinner} aria-hidden="true" />
-                    Loading comparison...
+                    <LoadingIndicator size={24} label="Loading comparison" />
                 </div>
             )}
 
@@ -345,7 +345,7 @@ const TrafficComparisonPanel = ({ summaries, loading, collegeId }) => {
                                     </td>
                                     {TRAFFIC_COMPARISON_METRICS.map((item) => (
                                         <td key={item.key} className={styles.comparisonMetricCell}>
-                                            {item.format(sensor)}
+                                            {loading ? <LoadingIndicator label={`Loading ${item.label}`} /> : item.format(sensor)}
                                         </td>
                                     ))}
                                 </tr>
@@ -437,7 +437,7 @@ export const CollegeOverview = () => {
     }, [collegeId, filters, normalizedCollegeId]);
 
     if (loading && sensors.length === 0) {
-        return <div className={styles.loading}>Loading institute corridors...</div>;
+        return <div className={styles.loading}><LoadingIndicator size={24} label="Loading dashboard" /></div>;
     }
 
     const trafficSummaries = getSensorTrafficSummaries(sensors, trafficRows);
@@ -529,7 +529,7 @@ export const AreaOverview = () => {
     }, [buildingId, filters, normalizedCollegeId]);
 
     if (loading && areaSensors.length === 0) {
-        return <div className={styles.loading}>Loading area...</div>;
+        return <div className={styles.loading}><LoadingIndicator size={24} label="Loading dashboard" /></div>;
     }
 
     const trafficSummaries = getSensorTrafficSummaries(areaSensors, trafficRows);

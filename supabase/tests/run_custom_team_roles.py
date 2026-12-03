@@ -7,8 +7,41 @@ import hashlib
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--release-bundle', action='store_true')
+parser.add_argument('--invitation-provider-order', action='store_true')
+parser.add_argument('--invite-users-permission', action='store_true')
+parser.add_argument('--managed-groups', action='store_true')
+parser.add_argument('--location-hierarchy', action='store_true')
+parser.add_argument('--definition-limits', action='store_true')
+parser.add_argument('--group-permissions', action='store_true')
+parser.add_argument('--report-scopes', action='store_true')
+parser.add_argument('--invitation-profile-plan', action='store_true')
+parser.add_argument('--field-teams-access', action='store_true')
+parser.add_argument('--complete-profile-removal', action='store_true')
 parser.add_argument('--admin-role-management', action='store_true')
+parser.add_argument('--delegated-role-management', action='store_true')
 args = parser.parse_args()
+if args.invite_users_permission:
+    args.invitation_provider_order = True
+if args.invitation_provider_order:
+    args.complete_profile_removal = True
+if args.complete_profile_removal:
+    args.field_teams_access = True
+if args.field_teams_access:
+    args.invitation_profile_plan = True
+if args.invitation_profile_plan:
+    args.report_scopes = True
+if args.report_scopes:
+    args.group_permissions = True
+if args.group_permissions:
+    args.definition_limits = True
+if args.location_hierarchy:
+    args.managed_groups = True
+if args.definition_limits:
+    args.managed_groups = True
+if args.managed_groups:
+    args.delegated_role_management = True
+if args.delegated_role_management:
+    args.admin_role_management = True
 root = Path(__file__).resolve().parent
 
 def strip_transactions(value):
@@ -68,9 +101,89 @@ if args.admin_role_management:
         sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261201020000'),'Admin custom-role source must match the release migration');\n"
     else:
         sql += migration('20261201020000_admin_custom_role_management.sql')
-    sql += (root / 'admin_custom_roles.sql').read_text()
+    sql += (root / 'admin_custom_roles.sql').read_text().replace('rollback;', '') if args.delegated_role_management else (root / 'admin_custom_roles.sql').read_text()
+    if args.delegated_role_management:
+        if args.release_bundle:
+            sql += strip_transactions((root.parent.parent / 'docs/enable-delegated-team-roles.sql').read_text()) + '\n'
+            checksum = hashlib.md5((root.parent / 'migrations/20261201030000_delegated_team_roles.sql').read_bytes()).hexdigest()
+            sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261201030000'),'Delegated-role source must match the installer');\n"
+        else:
+            sql += migration('20261201030000_delegated_team_roles.sql')
+        sql += (root / 'delegated_team_roles.sql').read_text().replace('rollback;', '') if args.managed_groups else (root / 'delegated_team_roles.sql').read_text()
 else:
     sql += (root / 'custom_team_roles.sql').read_text()
+if args.managed_groups:
+    sql += "select set_config('checkit.test.scopes_before',md5(coalesce(string_agg(row_to_json(a)::text,',' order by a.profile_id),'')),true) from checkit_private.team_access a;\n"
+    sql += strip_transactions((root.parent.parent / 'docs/enable-managed-team-groups.sql').read_text()) + '\n' if args.release_bundle else migration('20261201050000_managed_team_groups.sql')
+    sql += "select pg_temp.assert_true(current_setting('checkit.test.scopes_before')=(select md5(coalesce(string_agg(row_to_json(a)::text,',' order by a.profile_id),'')) from checkit_private.team_access a),'Installing groups preserves every existing access record');\n"
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261201050000_managed_team_groups.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261201050000'),'Managed-group source matches installer');\n"
+    sql += (root / 'managed_team_groups.sql').read_text().replace('rollback;', '') if (args.definition_limits or args.location_hierarchy) else (root / 'managed_team_groups.sql').read_text()
+if args.definition_limits:
+    sql += 'reset role;\n'
+    sql += strip_transactions((root.parent.parent / 'docs/enable-team-definition-limits.sql').read_text()) + '\n' if args.release_bundle else migration('20261201070000_team_definition_limits.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261201070000_team_definition_limits.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261201070000'),'Definition-limit source matches installer');\n"
+    sql += (root / 'team_definition_limits.sql').read_text().replace('rollback;', '') if (args.location_hierarchy or args.group_permissions) else (root / 'team_definition_limits.sql').read_text()
+if args.location_hierarchy:
+    sql += "reset role;\nselect set_config('checkit.test.hierarchy_access',md5(coalesce(string_agg(row_to_json(a)::text,',' order by profile_id),'')),true) from checkit_private.team_access a;\n"
+    sql += strip_transactions((root.parent.parent / 'docs/enable-team-location-hierarchy.sql').read_text()) + '\n' if args.release_bundle else migration('20261201080000_team_location_hierarchy.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261201080000_team_location_hierarchy.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261201080000'),'Hierarchy source matches installer');\n"
+    sql += (root / 'team_location_hierarchy.sql').read_text().replace('rollback;', '') if args.group_permissions else (root / 'team_location_hierarchy.sql').read_text()
+if args.group_permissions:
+    sql += "reset role;\nselect set_config('checkit.test.group_permission_roles',md5(coalesce(string_agg(to_jsonb(t)::text,',' order by id),'')),true) from checkit_private.team_roles t;\n"
+    sql += strip_transactions((root.parent.parent / 'docs/enable-delegated-group-management.sql').read_text()) + '\n' if args.release_bundle else migration('20261202010000_delegated_group_management.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261202010000_delegated_group_management.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261202010000'),'Group-permission source matches installer');\n"
+    sql += (root / 'delegated_group_management.sql').read_text().replace('rollback;', '') if args.report_scopes else (root / 'delegated_group_management.sql').read_text()
+if args.report_scopes:
+    sql += (root / 'scoped_reports_fixture.sql').read_text()
+    sql += migration('20261109200710_insights_report_workflow.sql')
+    sql += (root / 'scoped_reports_legacy_guards.sql').read_text()
+    sql += strip_transactions((root.parent.parent / 'docs/enable-scoped-insight-reports.sql').read_text()) + '\n' if args.release_bundle else migration('20261202020000_scoped_insight_reports.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261202020000_scoped_insight_reports.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261202020000'),'Report-scope source matches installer');\n"
+    sql += (root / 'scoped_insight_reports.sql').read_text().replace('rollback;', '') if args.invitation_profile_plan else (root / 'scoped_insight_reports.sql').read_text()
+if args.invitation_profile_plan:
+    sql += (root / 'invitation_profile_plan_fixture.sql').read_text()
+    sql += strip_transactions((root.parent.parent / 'docs/enable-invitation-profile-plan.sql').read_text()) + '\n' if args.release_bundle else migration('20261202030000_invitation_profile_plan.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261202030000_invitation_profile_plan.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261202030000'),'Invitation profile source matches installer');\n"
+    sql += (root / 'invitation_profile_plan.sql').read_text().replace('rollback;', '') if args.field_teams_access else (root / 'invitation_profile_plan.sql').read_text()
+if args.field_teams_access:
+    sql += strip_transactions((root.parent.parent / 'docs/enable-shared-field-teams-access.sql').read_text()) + '\n' if args.release_bundle else migration('20261202040000_shared_field_teams_access.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261202040000_shared_field_teams_access.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261202040000'),'Shared mobile access source matches installer');\n"
+    sql += (root / 'shared_field_teams_access.sql').read_text().replace('rollback;', '') if args.complete_profile_removal else (root / 'shared_field_teams_access.sql').read_text()
+if args.complete_profile_removal:
+    sql += (root / 'complete_profile_removal_fixture.sql').read_text()
+    sql += strip_transactions((root.parent.parent / 'docs/enable-complete-profile-removal.sql').read_text()) + '\n' if args.release_bundle else migration('20261202050000_complete_profile_removal.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261202050000_complete_profile_removal.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261202050000'),'Complete removal source matches installer');\n"
+    sql += (root / 'complete_profile_removal.sql').read_text().replace('rollback;', '') if args.invitation_provider_order else (root / 'complete_profile_removal.sql').read_text()
+if args.invitation_provider_order:
+    sql += (root / 'invitation_provider_order_fixture.sql').read_text()
+    sql += strip_transactions((root.parent.parent / 'docs/enable-invitation-provider-order.sql').read_text()) + '\n' if args.release_bundle else migration('20261202060000_invitation_provider_order.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261202060000_invitation_provider_order.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261202060000'),'Provider-order source matches installer');\n"
+    sql += (root / 'invitation_provider_order.sql').read_text().replace('rollback;', '') if args.invite_users_permission else (root / 'invitation_provider_order.sql').read_text()
+if args.invite_users_permission:
+    sql += "reset role; select set_config('checkit.test.invite_roles_before',md5(coalesce(string_agg(to_jsonb(r)::text,',' order by id),'')),true) from checkit_private.team_roles r;\n"
+    sql += strip_transactions((root.parent.parent / 'docs/enable-invite-users-permission.sql').read_text()) + '\n' if args.release_bundle else migration('20261202070000_invite_users_permission.sql')
+    if args.release_bundle:
+        checksum = hashlib.md5((root.parent / 'migrations/20261202070000_invite_users_permission.sql').read_bytes()).hexdigest()
+        sql += f"select pg_temp.assert_true((select md5(statements[1])='{checksum}' from supabase_migrations.schema_migrations where version='20261202070000'),'Invite users source matches installer');\n"
+    sql += (root / 'invite_users_permission.sql').read_text()
 subprocess.run([
     '/Applications/Postgres.app/Contents/Versions/latest/bin/psql', '-X', '-h',
     '/private/tmp/checkit-review-workspace-sock', '-p', '55441', '-U', 'postgres',

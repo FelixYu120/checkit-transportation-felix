@@ -475,3 +475,77 @@ test('old generated data pages disappear while their sources remain in Report de
   assert.deepEqual(saved.elements.map(element => element.id), ['my-note', 'chart']);
   assert.deepEqual(saved.elements.find(element => element.id === 'chart').dataEvidence, original.layout_data.elements[1].dataEvidence);
 });
+
+
+test('a failed live scope check blocks saving and export captures without losing edits',async()=>{
+ await studio.mount();await studio.until(()=>studio.button('Save report'));
+ await studio.setTitle('Keep my draft');
+ studio.state.scopeError={code:'42501',message:'This source is outside your location access.'};
+ await studio.click('Save report');
+ await studio.until(()=>studio.state.alerts.length>0);
+ assert.match(studio.state.alerts.at(-1),/outside your location access/);
+ assert.equal(studio.state.writes.length,0);
+ assert.equal(studio.titleInput().value,'Keep my draft');
+ await studio.click('Preview export');
+ assert.equal(studio.button('Download PDF'),undefined);
+ assert.equal(studio.state.captures.length,0);
+ studio.state.scopeError=null;
+ await studio.click('Preview export');await studio.until(()=>studio.button('Download PDF'));
+ studio.state.scopeError={code:'42501',message:'Report access changed.'};
+ await studio.click('Download PDF');
+ assert.equal(studio.state.pdfs.length,0);
+ assert.equal(studio.state.captures.length,0);
+});
+
+
+const sharePeople=[
+ {id:'alice',email:'alice@example.test',full_name:'Alice Green',assigned_institute:'ucsd',role:'field_operator'},
+ {id:'bob',email:'bob@example.test',full_name:'Bob Blue',assigned_institute:'ucsd',role:'field_operator'},
+];
+const shareInput=()=>document.querySelector('#share-report-email');
+async function typeShareQuery(value){await act(async()=>{
+ Object.getOwnPropertyDescriptor(studio.dom.window.HTMLInputElement.prototype,'value').set.call(shareInput(),value);
+ shareInput().dispatchEvent(new studio.dom.window.Event('input',{bubbles:true}));
+});}
+async function shareKey(key){await act(async()=>shareInput().dispatchEvent(new studio.dom.window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})));}
+async function openShare(){
+ studio.state.shareMembers=sharePeople;studio.state.reports.set('saved-report',studio.report());
+ await studio.mount('/insights-studio/solo?id=saved-report');await studio.until(()=>studio.button('Share report'));
+ await studio.click('Share report');await studio.until(()=>document.querySelectorAll('#share-email-suggestions [role="option"]').length===2);
+}
+
+test('sharing selects email chips by click and Enter without commas or premature access changes',async()=>{
+ await openShare();
+ await act(async()=>document.querySelector('#share-email-suggestions [role="option"]').dispatchEvent(new studio.dom.window.MouseEvent('click',{bubbles:true})));
+ assert.equal(document.querySelectorAll('.shareRecipientChip').length,1);
+ assert.equal(shareInput().value,'');
+ assert.equal(studio.state.rpcCalls.filter(call=>call.name==='update_saved_report_access').length,0);
+ assert.ok(document.querySelector('.sharedUsersList').textContent.includes('Only you'));
+ await typeShareQuery('Bob');await shareKey('Enter');
+ assert.equal(document.querySelectorAll('.shareRecipientChip').length,2);
+ assert.equal(shareInput().value,'');
+ assert.equal(document.body.textContent.includes('separated by commas'),false);
+ await studio.click('Share');
+ await studio.until(()=>studio.state.rpcCalls.some(call=>call.name==='update_saved_report_access'));
+ assert.deepEqual(studio.state.rpcCalls.find(call=>call.name==='update_saved_report_access').payload.p_shared_with_emails,['alice@example.test','bob@example.test']);
+ assert.equal(document.querySelectorAll('.shareRecipientChip').length,0);
+});
+
+test('recipient keyboard navigation, full email Tab, and Backspace preserve selection semantics',async()=>{
+ await openShare();await shareKey('ArrowDown');await shareKey('ArrowDown');
+ assert.equal(shareInput().getAttribute('aria-activedescendant'),'share-suggestion-1');
+ await shareKey('Enter');assert.match(document.querySelector('.shareRecipientChip').textContent,/Bob/);
+ await typeShareQuery('alice@example.test');await shareKey('Tab');
+ assert.equal(document.querySelectorAll('.shareRecipientChip').length,2);
+ await shareKey('Backspace');assert.equal(document.querySelectorAll('.shareRecipientChip').length,1);
+ await studio.click('Remove selected bob@example.test');assert.equal(document.querySelectorAll('.shareRecipientChip').length,0);
+});
+
+test('scope-denied sharing keeps selected recipients and displays the server denial',async()=>{
+ await openShare();await typeShareQuery('alice@example.test');await shareKey('Enter');
+ studio.state.shareError={code:'42501',message:'Recipient location access does not cover this report.'};
+ await studio.click('Share');await studio.until(()=>document.querySelector('.shareError'));
+ assert.equal(document.querySelector('.shareError').textContent,studio.state.shareError.message);
+ assert.equal(document.querySelectorAll('.shareRecipientChip').length,1);
+ assert.equal(document.querySelector('.shareNotice'),null);
+});

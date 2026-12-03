@@ -1,12 +1,25 @@
 import { withProfilePhotos } from "../../Header/ProfilePhoto.js";
 import { resolveTeamInviteUrl } from "./TeamInviteUrl.js";
 
+// Retry only canceled reads. Permission denials and writes are never retried.
+const readTeamData = async read => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await read();
+      if (response.error?.code !== '57014' || attempt === 1) return response;
+    } catch (error) {
+      if (error?.code !== '57014' || attempt === 1) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+};
+
 const PROFILE_COLUMNS = ['id', 'full_name', 'email', 'role', 'department', 'assigned_institute', 'avatar_path'];
 
 const readProfilesWithFallback = async (supabase, applyFilters) => {
   let columns = [...PROFILE_COLUMNS];
   for (let attempt = 0; attempt < 3; attempt++) {
-    const response = await applyFilters(supabase.from("profile").select(columns.join(', ')));
+    const response = await readTeamData(() => applyFilters(supabase.from("profile").select(columns.join(', '))));
     if (!response.error) return response;
     const missing = ['department', 'avatar_path'].find(column =>
       columns.includes(column) && String(response.error.message || '').toLowerCase().includes(column)
@@ -49,7 +62,7 @@ export const fetchInstitutionTeamMembers = async (supabase) => {
     return { institutionId: null, members: [] };
   }
 
-  const membersResponse = await readProfilesWithFallback(
+  const membersRequest = readProfilesWithFallback(
     supabase,
     (query) => {
       // Only active institution assignments belong in the directory.
@@ -60,16 +73,17 @@ export const fetchInstitutionTeamMembers = async (supabase) => {
     }
   );
 
-  if (membersResponse.error) throw membersResponse.error;
-  const [pending, invitations, access] = await Promise.all([
-    supabase.rpc("pending_team_account_removals"),
+  const [membersResponse, pending, invitations, access] = await Promise.all([
+    membersRequest,
+    readTeamData(() => supabase.rpc("pending_team_account_removals")),
     ["admin", "checkit_admin"].includes(currentRole)
-      ? supabase.rpc("pending_team_invitations")
+      ? readTeamData(() => supabase.rpc("pending_team_invitations"))
       : Promise.resolve({ data: [], error: null }),
     ["admin", "checkit_admin"].includes(currentRole)
-      ? supabase.rpc("team_member_access_status")
+      ? readTeamData(() => supabase.rpc("team_member_access_status"))
       : Promise.resolve({ data: [], error: null }),
   ]);
+  if (membersResponse.error) throw membersResponse.error;
   if (pending.error) throw pending.error;
   if (invitations.error) throw invitations.error;
   if (access.error) throw access.error;
@@ -80,7 +94,7 @@ export const fetchInstitutionTeamMembers = async (supabase) => {
 
   const pendingInvitations = new Map((invitations.data || []).map(invitation => [invitation.id, invitation]));
   const accessByMember = new Map((access.data || []).map(item => [item.id, item]));
-  const directory = members.map(member => {
+  const directory = members.filter(member => normalizeRole(member.role) !== "checkit_admin").map(member => {
     const invitation = pendingInvitations.get(member.id);
     return {
       ...member,
@@ -96,7 +110,8 @@ export const fetchInstitutionTeamMembers = async (supabase) => {
     institutionId: isCheckItAdmin ? "all" : institutionId,
     currentUserId: user.id,
     currentUserRole: currentRole,
-    members: await withProfilePhotos(supabase, directory)
+    currentUserInstitute: institutionId || null,
+    members: await withProfilePhotos(supabase, directory, { viewerId: user.id })
   };
 };
 
@@ -195,23 +210,19 @@ export const inviteTeamMember = async (supabase, { email, role, assigned_institu
   return payload;
 };
 
-export async function fetchTeamWorkspace(supabase, canManage = true) {
-  const result = await supabase.rpc(canManage ? 'team_roles_workspace' : 'team_group_directory');
-  const error = result.error;
-  const data = canManage ? result.data : { institutes: [], locations: [], members: result.data, can_grant_all: false };
+export async function fetchTeamWorkspace(supabase) {
+  const { data, error } = await readTeamData(() => supabase.rpc('team_roles_workspace'));
   if (error) {
+    if (error.code === '57014') throw Object.assign(new Error('Team controls took too long to load. Try again.'), { code: '57014' });
     if (error.code === 'PGRST202') throw Object.assign(new Error('Team permissions setup is not finished for this platform.'), { code: 'TEAM_SETUP_REQUIRED' });
     if (error.code === '42501') throw Object.assign(new Error('Your session or permissions changed. Sign in again to load team controls.'), { code: 'TEAM_ACCESS_DENIED' });
     throw new Error('Team controls could not load. Try again.');
   }
   if (!data || !Array.isArray(data.institutes) || !Array.isArray(data.locations) || !Array.isArray(data.members)) throw new Error('Team access controls are unavailable.');
-  if (canManage) {
-    if (!Array.isArray(data.custom_roles) || !Array.isArray(data.role_assignments)) throw new Error('Reusable role setup is not finished for this platform.');
-  } else {
-    const directory = await supabase.rpc('team_role_directory');
-    if (directory.error || !Array.isArray(directory.data?.roles) || !Array.isArray(directory.data?.assignments)) throw new Error('Reusable roles could not load.');
-    data.custom_roles = directory.data.roles;
-    data.role_assignments = directory.data.assignments;
+  if (data.delegation_version !== 1 || !Array.isArray(data.actor_permissions) ||
+    !Array.isArray(data.grantable_permissions) || !Array.isArray(data.editable_role_ids) ||
+    !Array.isArray(data.custom_roles) || !Array.isArray(data.role_assignments)) {
+    throw Object.assign(new Error('Team permissions setup is not finished for this platform.'), { code: 'TEAM_SETUP_REQUIRED' });
   }
   return data;
 }
@@ -236,4 +247,29 @@ export async function archiveTeamRole(supabase, role) {
   const { data, error } = await supabase.rpc('archive_team_role', { target_role_id: role.id, expected_version: role.version });
   if (error) throw error;
   if (data?.id !== role.id || data.archived !== true) throw new Error('Role deletion could not be confirmed.');
+}
+
+export async function deleteTeamRole(supabase, role, replacementId = null) {
+  const { data, error } = await supabase.rpc('delete_team_role', { target_role_id:role.id,expected_version:role.version,replacement_role_id:replacementId || null });
+  if (error) throw error;
+  if (data?.id !== role.id || data.archived !== true || data.replacement_role_id !== (replacementId || null) || !Number.isInteger(data.reassigned_count)) throw new Error('Role deletion could not be confirmed. Reload before retrying.');
+  return data;
+}
+export async function saveTeamGroup(supabase, group) {
+  const { data, error } = await supabase.rpc('save_team_group', { target_group_id:group.id || null,target_institute:group.institute_id,group_name:group.name,access_mode:group.access_mode,locations:group.locations,expected_version:group.version || null });
+  if (error) throw error;
+  if (!data?.id || data.institute_id !== group.institute_id || data.name !== group.name || !data.scope_configured || !Number.isInteger(data.version) || data.version <= (group.version || 0)) throw new Error('Group save could not be confirmed. Reload before retrying.');
+  return data;
+}
+export async function archiveTeamGroup(supabase, group) {
+  const { data, error } = await supabase.rpc('archive_team_group', { target_group_id:group.id,expected_version:group.version });
+  if (error) throw error;
+  if (data?.id !== group.id || data.archived !== true) throw new Error('Group deletion could not be confirmed.');
+  return data;
+}
+export async function updateTeamMemberGroups(supabase, memberId, groups) {
+  const { data, error } = await supabase.rpc('update_team_member_groups', { target_profile_id:memberId,groups });
+  if (error) throw error;
+  if (data?.id !== memberId || !['all','selected'].includes(data.access_mode) || !Array.isArray(data.locations) || !Array.isArray(data.groups) || JSON.stringify(data.groups) !== JSON.stringify(groups)) throw new Error('Group assignment could not be confirmed. Reload before retrying.');
+  return data;
 }

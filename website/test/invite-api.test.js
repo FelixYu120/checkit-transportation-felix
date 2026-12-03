@@ -15,6 +15,11 @@ function setup(options={}) {
     const body=options.body?JSON.parse(options.body):null;
     state.requests.push({url,path,body,options});
     if(path==='/rest/v1/rpc/portal_account_ready') { assert.equal(options.headers.Authorization,'Bearer caller-token'); return state.mfaError?json({message:'Authenticator verification required.'},403):json(state.ready === undefined ? true : state.ready); }
+    if(path==='/rest/v1/rpc/team_permission_status') {
+      assert.equal(options.headers.Authorization,'Bearer caller-token');
+      if(state.permissionError) return json({code:'PGRST202',message:'Missing setup'},404);
+      return json({invite_users_version:state.permissionVersion??1,access_version:2,profile_id:state.permissionUser||'verified-actor',role:state.role,permissions:state.permissions||(['admin','checkit_admin'].includes(state.role)?['team.users.invite']:[])});
+    }
     if(path==='/auth/v1/user') {
       assert.equal(options.headers.Authorization,'Bearer caller-token');
       return json({id:'verified-actor'});
@@ -23,6 +28,7 @@ function setup(options={}) {
     if(path==='/rest/v1/profile'&&(!options.method||options.method==='GET')) return json([{id:'verified-actor',role:state.role,assigned_institute:state.institute}]);
     if(path==='/rest/v1/rpc/reserve_team_invitation') {
       assert.equal(options.headers.Authorization,'Bearer caller-token');
+      if(state.reserveDenied) return json({code:'42501',message:'Invitation exceeds your authority.'},403);
       return state.quotaError ? json({code:'P0429',message:'Invite limit reached.'},400) : json(state.missingReservation ? null : {id:'reservation-id',...(state.customRoleId?{custom_role_id:state.customRoleId,role:'field_operator'}:{})});
     }
     if(path==='/rest/v1/rpc/authorize_invitation_delivery') {
@@ -53,7 +59,7 @@ async function invoke(body={email:'new@example.test',role:'admin'},token='caller
   await handler({method:'POST',headers:token?{authorization:`Bearer ${token}`}:{},body},res);
   return res;
 }
-const writes=()=>state.requests.filter(r=>['POST','PATCH','DELETE'].includes(r.options.method)&&!r.path.startsWith('/rest/v1/rpc/authorize')&&r.path!=='/rest/v1/rpc/portal_account_ready'&&r.path!=='/rest/v1/rpc/reserve_team_invitation');
+const writes=()=>state.requests.filter(r=>['POST','PATCH','DELETE'].includes(r.options.method)&&!r.path.startsWith('/rest/v1/rpc/authorize')&&r.path!=='/rest/v1/rpc/team_permission_status'&&r.path!=='/rest/v1/rpc/portal_account_ready'&&r.path!=='/rest/v1/rpc/reserve_team_invitation');
 const emails=()=>state.requests.filter(r=>['/auth/v1/invite','/auth/v1/otp'].includes(r.path));
 
 test('invites require a verified authenticated administrator',async()=>{
@@ -239,4 +245,33 @@ test('regular admins cannot select a custom role and omitted invite roles defaul
  assert.equal(denied.statusCode,403);assert.equal(emails().length,0);
  setup();const sent=await invoke({email:'default@example.test'});assert.equal(sent.statusCode,200);
  assert.equal(emails()[0].body.data.role,'admin');
+});
+
+for (const role of ['viewer','field_operator','admin','checkit_admin']) test(`Invite users permission is required even for ${role}`, async () => {
+  setup({role,permissions:[]});
+  const result=await invoke();
+  assert.equal(result.statusCode,403);
+  assert.equal(emails().length,0);
+  assert.equal(state.requests.some(request=>request.path==='/rest/v1/rpc/reserve_team_invitation'),false);
+});
+test('an invitation delegate uses a reusable role and current server authority',async()=>{
+  const roleId='70000000-0000-0000-0000-000000000001';
+  setup({role:'field_operator',permissions:['analytics.read','team.users.invite'],customRoleId:roleId});
+  const result=await invoke({email:'new@example.test',role:'field_operator',custom_role_id:roleId,assigned_institute:'foreign'});
+  assert.equal(result.statusCode,200);
+  assert.equal(emails()[0].body.data.assigned_institute,'ucsd');
+});
+test('delegated invitations cannot promote to protected levels or bypass a denied reservation',async()=>{
+  for(const role of ['admin','checkit_admin']) {
+    setup({role:'field_operator',permissions:['team.users.invite']});
+    assert.equal((await invoke({email:'new@example.test',role})).statusCode,403);
+    assert.equal(emails().length,0);
+  }
+  const roleId='70000000-0000-0000-0000-000000000001';
+  setup({role:'field_operator',permissions:['team.users.invite'],customRoleId:roleId,reserveDenied:true});
+  assert.equal((await invoke({email:'new@example.test',role:'field_operator',custom_role_id:roleId})).statusCode,403);
+  assert.equal(emails().length,0);
+});
+for (const settings of [{permissionVersion:0},{permissionUser:'another-user'},{permissionError:true}]) test(`invitation permission setup fails closed: ${JSON.stringify(settings)}`,async()=>{
+  setup(settings);assert.equal((await invoke()).statusCode,503);assert.equal(emails().length,0);
 });

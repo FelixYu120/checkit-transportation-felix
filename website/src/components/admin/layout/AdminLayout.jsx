@@ -1,11 +1,13 @@
-import React, { useCallback, useRef, useState, Suspense } from 'react';
+import DashboardLoadingBoundary from './DashboardLoadingBoundary.jsx';
+import LoadingIndicator from '../controls/LoadingIndicator.jsx';
+import React, { useCallback, useRef, useState, Suspense, lazy } from 'react';
 import { Outlet, useLocation, useParams } from 'react-router-dom';
 import Sidebar from '../navigation/Sidebar';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import usePortalPanels from './usePortalPanels';
 import PanelDivider from './PanelDivider';
 import PromiSidebar from '../ai/PromiSidebar';
-import EsriMap from '../../maps/EsriMap';
+const EsriMap = lazy(() => import('../../maps/EsriMap'));
 import styles from './AdminLayout.module.css';
 
 const AdminLayout = () => {
@@ -37,9 +39,9 @@ const AdminLayout = () => {
           style={{ '--data-share': `${dataShare}fr`, '--map-share': `${1 - dataShare}fr` }}>
           <main id="admin-data-panel" className={styles['analytics-panel']}>
             <div className={styles['admin-content']}>
-              <Suspense fallback={<div role="status">Loading data…</div>}>
+              <DashboardLoadingBoundary><Suspense fallback={<LoadingIndicator label="Loading dashboard" />}>
                 <Outlet context={{ focusSensorOnMap, focusedSensorId: currentMapFocus?.sensorId }} />
-              </Suspense>
+              </Suspense></DashboardLoadingBoundary>
             </div>
           </main>
           <PanelDivider label="Resize data and map" controls="admin-data-panel admin-map-panel"
@@ -48,7 +50,9 @@ const AdminLayout = () => {
             onPointerDown={startResize} onKeyDown={resizeWithKeyboard} onReset={resetPanel} />
 
           <aside id="admin-map-panel" ref={mapPanel} className={styles['map-panel']} tabIndex={-1} aria-label="Transportation sensor map">
+            <Suspense fallback={<div role="status">Loading map…</div>}>
             <EsriMap embedded focusedSensorId={currentMapFocus?.sensorId} focusRequest={currentMapFocus?.request} />
+            </Suspense>
           </aside>
         </div>
       </div>

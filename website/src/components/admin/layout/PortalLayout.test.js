@@ -26,12 +26,19 @@ const divider = await transformWithEsbuild(await readFile(new URL('./PanelDivide
 const dividerUrl = moduleUrl(divider.code.replace(/from "react"/g, `from ${JSON.stringify(reactUrl)}`)
   .replace(/from "lucide-react"/g, `from ${JSON.stringify(import.meta.resolve('lucide-react'))}`)
   .replace(/from "\.\/AdminLayout.module.css"/g, `from ${JSON.stringify(cssUrl)}`));
-const source = await readFile(new URL('./AdminLayout.jsx', import.meta.url), 'utf8');
+const indicatorTransform=await transformWithEsbuild(await readFile(new URL('../controls/LoadingIndicator.jsx',import.meta.url),'utf8'),'LoadingIndicator.jsx',{loader:'jsx',jsx:'transform'});
+const indicatorUrl=moduleUrl(indicatorTransform.code.replace(/from "react"/g,`from ${JSON.stringify(reactUrl)}`).replace(/from "[^"]+\.css"/g,`from ${JSON.stringify(cssUrl)}`));
+const boundaryTransform=await transformWithEsbuild(await readFile(new URL('./DashboardLoadingBoundary.jsx',import.meta.url),'utf8'),'DashboardLoadingBoundary.jsx',{loader:'jsx',jsx:'transform'});
+const boundaryUrl=moduleUrl(boundaryTransform.code.replace(/from "react-dom"/g,`from ${JSON.stringify(import.meta.resolve('react-dom'))}`).replace(/from "react"/g,`from ${JSON.stringify(reactUrl)}`).replace(/from "[^"]+\.css"/g,`from ${JSON.stringify(cssUrl)}`).replace(/from "[^"]+LoadingIndicator.jsx"/g,`from ${JSON.stringify(indicatorUrl)}`));
+const mapFixture = moduleUrl(`import React,{useEffect} from ${JSON.stringify(reactUrl)}; export default function EsriMap(props){useEffect(()=>{globalThis.__portalLayoutTest.mapMounts++;},[]);return React.createElement('div',{'data-map':true,'data-focused-sensor':props.focusedSensorId});}`);
+const source = (await readFile(new URL('./AdminLayout.jsx', import.meta.url), 'utf8')).replace("import('../../maps/EsriMap')", `import(${JSON.stringify(mapFixture)})`);
 const storageKey = source.match(/usePortalPanels\('([^']+)'\)/)[1];
 const transformed = await transformWithEsbuild(source, 'AdminLayout.jsx', { loader: 'jsx', jsx: 'transform' });
 const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^"']+)\3/gm, (_match, prefix, clause, _quote, specifier) => {
   let target;
-  if (specifier === 'react') target = reactUrl;
+  if (specifier === './DashboardLoadingBoundary.jsx') target=boundaryUrl;
+  else if (specifier === '../controls/LoadingIndicator.jsx') target=indicatorUrl;
+  else if (specifier === 'react') target = reactUrl;
   else if (specifier.endsWith('.css')) target = cssUrl;
   else if (specifier === './usePortalPanels') target = hookUrl;
   else if (specifier === './PanelDivider') target = dividerUrl;

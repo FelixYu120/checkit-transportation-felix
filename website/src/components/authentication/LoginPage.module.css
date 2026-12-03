@@ -153,6 +153,12 @@
     letter-spacing: normal;
 }
 
+.input[aria-readonly="true"] {
+    background: var(--checkit-surface-muted, #e3e9e4);
+    color: #53685c;
+    cursor: default;
+}
+
 .input:disabled {
     background: var(--checkit-surface-muted, #e3e9e4);
     color: #53685c;
@@ -333,37 +339,66 @@
     color: #b91c1c;
 }
 
-.mfaSetup { margin-bottom: 20px; font-size: .8125rem; line-height: 1.5; }
-.mfaQr { display:block; width:min(100%,240px); height:auto; margin:16px auto; background:white; }
-.mfaSecret {display:block; overflow-wrap:anywhere; margin-top:12px; user-select:all;}
-.mfaHelp {font-size:.75rem; line-height:1.5; color:#53685c; margin:20px 0 0;}
-button.backLink { border:0; background:transparent; padding:0; font-family:inherit; cursor:pointer; }
-
-.mfaDevice {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;font-size:.8125rem;overflow-wrap:anywhere;}
-.mfaDevice button {background:transparent;border:0;font-family:inherit;cursor:pointer;}
-.mfaDevice button:disabled {opacity:.5;cursor:not-allowed;}
-
-.embeddedSecurity { min-width: 0; font-family: inherit; }
-.embeddedTitle { margin: 0 0 20px; color: var(--checkit-ink, #15201f); font-size: 15px; font-weight: 600; line-height: 1.5; }
-
-.signupAuthenticator { border-top: 1px solid #bfcdc4; padding-top: 16px; min-width: 0; }
-.authenticatorHint { margin: 8px 0 0; color: #63756b; font-size: .8125rem; line-height: 1.5; }
-.authenticatorButton { padding: 9px 12px; border: 1px solid #b6c6bc; border-radius: 6px; background: transparent; color: var(--checkit-green, #34524d); font: inherit; font-size: .8125rem; cursor: pointer; }
-.authenticatorButton:disabled { opacity: .6; cursor: not-allowed; }
-.authenticatorButton:focus-visible { outline: 2px solid #34524d; outline-offset: 2px; }
-.authenticatorActions { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
-.authenticatorActions .textLink, .signupAuthenticator > .textLink { background: transparent; border: 0; padding: 0; font-family: inherit; cursor: pointer; }
-.authenticatorStatus { margin: 0; color: var(--checkit-green, #34524d); font-size: .8125rem; }
-
-.embeddedSecurity .input { height: 44px; border-radius: 7px; font-family: inherit; font-size: 14px; }
-.embeddedSecurity .form { gap: 16px; }
-.embeddedSecurity .fieldGroup label { color: #63756b; font-size: 12px; font-weight: 500; }
-.embeddedSecurity .submitButton { min-height: 42px; border-radius: 7px; font-size: 13px; }
-.mfaEnabled { display: inline-flex; align-items: center; margin: 0 0 4px; padding: 4px 8px; border: 1px solid #c6d9cb; border-radius: 5px; background: #e6efe8; color: #34524d; font-size: 11px; font-weight: 500; }
-.mfaDevice { padding: 12px; border: 1px solid #d0ddd3; border-radius: 8px; background: #eef3ef; }
+.mfaCard { width: min(100%, 448px); }
+.mfaContent { display: grid; gap: 20px; min-width: 0; }
+.mfaContent > p { margin: 0; }
+.mfaForm { gap: 16px; margin: 0; }
+.mfaSetup {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+    padding: 18px;
+    border: 1px solid #d0ddd3;
+    border-radius: 12px;
+    background: var(--checkit-panel, #fbfcfa);
+    font-size: .8125rem;
+    line-height: 1.6;
+}
+.mfaSetup p { margin: 0; color: #63756b; }
+.mfaStepHeading { display: flex; align-items: center; gap: 10px; color: #253c31; font-size: .8125rem; font-weight: 600; line-height: 1.5; }
+.mfaStepNumber { display: inline-grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; border-radius: 50%; background: #e6efe8; color: #34524d; font-size: 11px; font-weight: 600; }
+.mfaQr { display: block; box-sizing: border-box; width: min(100%, 212px); height: auto; margin: 0 auto; padding: 12px; border: 1px solid #e0e8e2; border-radius: 12px; background: #fff; }
+.mfaSetup details { min-width: 0; text-align: center; }
+.mfaSetup summary { width: fit-content; margin: 0 auto; color: #34524d; cursor: pointer; font-size: .75rem; }
+.mfaSetup summary:focus-visible { outline: 2px solid #34524d; outline-offset: 4px; border-radius: 2px; }
+.mfaSecret { display: block; overflow-wrap: anywhere; margin-top: 12px; padding: 12px; border-radius: 7px; background: #edf2ee; color: #253c31; font-size: .75rem; letter-spacing: .04em; user-select: all; }
+.input.mfaCodeInput, .embeddedSecurity .input.mfaCodeInput { box-sizing: border-box; width: 100%; min-width: 0; height: 52px; padding: 10px 14px; border-radius: 9px; background: #fbfcfa; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: .28em; text-align: center; }
+.mfaCodeInput::placeholder { color: #9baa9f; opacity: .65; }
+.mfaHelp { font-size: .75rem; line-height: 1.6; color: #63756b; margin: 0; }
+button.backLink { border: 0; background: transparent; padding: 0; font-family: inherit; cursor: pointer; }
+.mfaFooter { display: flex; justify-content: center; margin-top: 24px; padding-top: 18px; border-top: 1px solid #cbd8cf; }
+.mfaFooter .backLink, .mfaActions .backLink { margin: 0; }
+.mfaActions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+.mfaDevice { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 14px 16px; border: 1px solid #d0ddd3; border-radius: 10px; background: #eef3ef; font-size: .8125rem; overflow-wrap: anywhere; }
+.mfaDevice button { flex-shrink: 0; background: transparent; border: 0; font-family: inherit; cursor: pointer; }
+.mfaDevice button:disabled { opacity: .5; cursor: not-allowed; }
 .mfaDeviceInfo { display: grid; gap: 4px; min-width: 0; }
 .mfaDeviceInfo strong { font-weight: 500; color: #253c31; font-size: 13px; }
 .mfaDeviceInfo > span { font-size: 11px; color: #63756b; }
+.mfaEnabled { justify-self: start; display: inline-flex; align-items: center; margin: 0; padding: 5px 10px; border: 1px solid #c6d9cb; border-radius: 20px; background: #e6efe8; color: #34524d; font-size: 11px; font-weight: 500; }
+.embeddedSecurity { min-width: 0; font-family: inherit; }
+.embeddedTitle { margin: 0 0 16px; color: #253c31; font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
+.embeddedSecurity .input { height: 44px; border-radius: 7px; font-family: inherit; font-size: 14px; }
+.embeddedSecurity .fieldGroup label { color: #63756b; font-size: 12px; font-weight: 500; }
+.embeddedSecurity .submitButton { min-height: 44px; border-radius: 8px; font-size: 13px; }
 .embeddedSecurity button { font-family: inherit; }
-
-.embeddedTitle { margin: 0 0 12px; color: #253c31; font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
+.signupAuthenticator { display: grid; gap: 16px; min-width: 0; padding: 18px; border: 1px solid #cbd8cf; border-radius: 12px; background: #f2f6f2; }
+.authenticatorHeader { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.authenticatorHeader h3 { margin: 0; color: #253c31; font-size: .8125rem; font-weight: 600; line-height: 1.5; }
+.optionalBadge { padding: 3px 8px; border: 1px solid #d4dfd6; border-radius: 20px; color: #63756b; background: #fbfcfa; font-size: 10px; line-height: 1.5; }
+.authenticatorHint { margin: 0; color: #63756b; font-size: .75rem; line-height: 1.6; }
+.authenticatorButton { min-height: 44px; padding: 10px 14px; border: 1px solid #b6c6bc; border-radius: 8px; background: #fbfcfa; color: var(--checkit-green, #34524d); font: inherit; font-size: .8125rem; line-height: 1.5; cursor: pointer; }
+.authenticatorButton:hover:not(:disabled) { border-color: #34524d; background: #eaf1eb; }
+.authenticatorButton:disabled { opacity: .6; cursor: not-allowed; }
+.authenticatorButton:focus-visible { outline: 2px solid #34524d; outline-offset: 3px; }
+.authenticatorActions { display: flex; align-items: center; gap: 16px; }
+.authenticatorPrimary { flex: 1; border-color: #34524d; background: #34524d; color: #fff; font-weight: 500; }
+.authenticatorPrimary:hover:not(:disabled) { background: #28423e; color: #fff; }
+.authenticatorActions .textLink, .signupAuthenticator > .textLink { background: transparent; border: 0; padding: 8px 0; font-family: inherit; cursor: pointer; }
+.authenticatorStatus { margin: 0; color: var(--checkit-green, #34524d); font-size: .8125rem; line-height: 1.6; }
+@media (max-width: 480px) {
+    .signupAuthenticator { padding: 14px; }
+    .mfaSetup { padding: 14px; }
+    .mfaContent { gap: 18px; }
+    .mfaActions { align-items: stretch; flex-direction: column; gap: 14px; }
+}

@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { fetchInstitutionTeamMembers, removeTeamMember, inviteTeamMember, updateTeamMemberRole, fetchTeamWorkspace } from "./TeamData.js";
+import { fetchInstitutionTeamMembers, removeTeamMember, inviteTeamMember, updateTeamMemberRole, fetchTeamWorkspace, deleteTeamRole, updateTeamMemberGroups } from "./TeamData.js";
 
 test('role updates use the authorized RPC and require the matching member and role', async () => {
   const calls = [];
@@ -241,8 +241,81 @@ test('role definitions use the versioned RPC and require an exact confirmed resp
 });
 
 test('workspace requires the custom-role catalog and role IDs cannot be confirmed as an admin level', async () => {
-  const workspace = { institutes: [], locations: [], members: [], can_grant_all: true, custom_roles: [], role_assignments: [] };
+  const workspace = { delegation_version: 1, actor_permissions: [], grantable_permissions: [], editable_role_ids: [], institutes: [], locations: [], members: [], can_grant_all: true, custom_roles: [], role_assignments: [] };
   assert.equal(await fetchTeamWorkspace({ rpc: async name => { assert.equal(name, 'team_roles_workspace'); return { data: workspace, error: null }; } }), workspace);
   await assert.rejects(fetchTeamWorkspace({ rpc: async () => ({ data: { ...workspace, custom_roles: null }, error: null }) }), /setup is not finished/);
   await assert.rejects(updateTeamMemberRole({ rpc: async () => ({ data: { id: 'member', role: 'admin', custom_role_id: 'role-a' }, error: null }) }, 'member', 'custom:role-a'), /could not be confirmed/);
+});
+
+
+test('workspace loads roles, groups and live permissions in one RPC and fails closed on old setup', async () => {
+  const calls = [];
+  const data = { delegation_version: 1, actor_permissions: ['analytics.read'], grantable_permissions: ['analytics.read'], editable_role_ids: [], institutes: [], locations: [], members: [], custom_roles: [], role_assignments: [] };
+  assert.equal(await fetchTeamWorkspace({ rpc: async name => { calls.push(name); return { data }; } }), data);
+  assert.deepEqual(calls, ['team_roles_workspace']);
+  await assert.rejects(fetchTeamWorkspace({ rpc: async () => ({ data: { ...data, delegation_version: undefined } }) }), error => error.code === 'TEAM_SETUP_REQUIRED');
+});
+
+
+test('a canceled team-controls read is retried once and recovers without changing permissions', async () => {
+  const workspace = { delegation_version: 1, actor_permissions: ['analytics.read'], grantable_permissions: ['analytics.read'], editable_role_ids: [], institutes: [], locations: [], members: [], custom_roles: [], role_assignments: [] };
+  let calls = 0;
+  const client = { rpc: async name => { assert.equal(name, 'team_roles_workspace'); return ++calls === 1 ? { error: { code: '57014', message: 'canceling statement due to statement timeout' } } : { data: workspace }; } };
+  assert.equal(await fetchTeamWorkspace(client), workspace);
+  assert.equal(calls, 2);
+});
+
+test('repeated canceled reads stop after two attempts and permission denials are never retried', async () => {
+  for (const [code, expectedCalls] of [['57014', 2], ['42501', 1], ['PGRST202', 1]]) {
+    let calls = 0;
+    await assert.rejects(fetchTeamWorkspace({ rpc: async () => { calls++; return { error: { code } }; } }));
+    assert.equal(calls, expectedCalls);
+  }
+});
+
+test('a timeout while reading profile rows retries that read without retrying role writes', async () => {
+  const { supabase } = createTeam();
+  const originalFrom = supabase.from;
+  let reads = 0;
+  supabase.from = table => {
+    if (++reads === 1) return { select() { return this; }, eq() { return this; }, maybeSingle: async () => ({ error: { code: '57014' } }) };
+    return originalFrom(table);
+  };
+  assert.equal((await fetchInstitutionTeamMembers(supabase)).currentUserId, 'manager');
+  let writes = 0;
+  await assert.rejects(updateTeamMemberRole({ rpc: async () => { writes++; return { error: { code: '57014' } }; } }, 'member', 'admin'));
+  assert.equal(writes, 1);
+});
+
+test('role deletion sends the explicit replacement and rejects an unconfirmed transfer', async () => {
+  const calls=[];
+  const client={rpc:async(name,input)=>{calls.push({name,input});return {data:{id:'old-role',archived:true,replacement_role_id:'new-role',reassigned_count:2}};}};
+  await deleteTeamRole(client,{id:'old-role',version:3},'new-role');
+  assert.deepEqual(calls,[{name:'delete_team_role',input:{target_role_id:'old-role',expected_version:3,replacement_role_id:'new-role'}}]);
+  await assert.rejects(deleteTeamRole(client,{id:'old-role',version:3},'wrong-role'),/could not be confirmed/);
+});
+test('group membership sends group choices without a client-supplied location grant', async () => {
+  const calls=[];
+  const client={rpc:async(name,input)=>{calls.push({name,input});return {data:{id:'member',access_mode:'selected',locations:[{kind:'building',id:'one'}],groups:['Library']}};}};
+  const saved=await updateTeamMemberGroups(client,'member',['Library']);
+  assert.deepEqual(calls,[{name:'update_team_member_groups',input:{target_profile_id:'member',groups:['Library']}}]);
+  assert.deepEqual(saved.locations,[{kind:'building',id:'one'}]);
+});
+test('a canceled group write is never retried automatically', async () => {
+  let calls=0;
+  const client={rpc:async()=>{calls++;return {error:{code:'57014',message:'statement timeout'}};}};
+  await assert.rejects(updateTeamMemberGroups(client,'member',['Library']),error=>error.code==='57014');
+  assert.equal(calls,1);
+});
+
+
+test('System Admin profiles remain hidden even when they are returned by the directory or pending cleanup',async()=>{
+ const {supabase}=createTeam();
+ const rpc=supabase.rpc;
+ supabase.rpc=async name=>name==='pending_team_account_removals'?{data:[{id:'system-pending',role:'checkit_admin',assigned_institute:'institute-a'}],error:null}:rpc(name);
+ const result=await fetchInstitutionTeamMembers(supabase);
+ assert.equal(result.currentUserRole,'checkit_admin');
+ assert.equal(result.currentUserId,'manager');
+ assert.equal(result.currentUserInstitute,'institute-a');
+ assert.deepEqual(result.members.map(member=>member.id),['member','other-institute']);
 });

@@ -7,7 +7,7 @@ import {
   applyTextDraftsToLayout, createSingleFlightTask, decodeReportLayout,
   getCheckpointDocMeta, getComparableReportState, hasSelectionValue,
   inferReportModeFromLayout, normalizeReportPageCount, resolveReportRole,
-  requireReportReady, saveReportRecord, removeReportDataNotes,
+  requireReportReady, saveReportRecord, removeReportDataNotes, authorizeReportScope,
 } from './ReportSafety.js';
 import { sanitizeReportHtml } from './ReportHtml.js';
 import { cacheReportThumbnail, captureReportImage, getCurrentReportThumbnail, getReportThumbnailRevision, preserveReportThumbnail, readCachedReportThumbnail } from './ReportThumbnails.js';
@@ -603,6 +603,15 @@ const ShareReportModal = ({
   onAccessChange,
   onRemoveAccess,
 }) => {
+  const [activeSuggestion, setActiveSuggestion] = useState('');
+  const activeIndex = suggestions.findIndex(person => person.email === activeSuggestion);
+  const selectRecipient = person => { onSuggestionSelect(person); setActiveSuggestion(''); };
+  const commitEmail = () => {
+    const value = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return false;
+    selectRecipient(suggestions.find(person => person.email === value) || { email:value });
+    return true;
+  };
   if (!isOpen || typeof document === 'undefined') return null;
 
   const normalizedAccess = normalizeSharedAccess(sharedAccess, sharedWith);
@@ -622,7 +631,7 @@ const ShareReportModal = ({
             <Users size={16} />
             <span>People with access</span>
           </div>
-          {sharedWith.length || selectedRecipients.length ? (
+          {sharedWith.length ? (
             <div className={styles.sharedUsers}>
               {sharedWith.map((sharedEmail) => (
                 <div className={styles.sharedUserRow} key={sharedEmail}>
@@ -652,28 +661,7 @@ const ShareReportModal = ({
                   </button>
                 </div>
               ))}
-              {selectedRecipients.map((recipient) => (
-                <div className={`${styles.sharedUserRow} ${styles.sharedUserPendingRow}`} key={`pending-${recipient.email}`}>
-                  <span className={styles.sharedUserAvatar}>
-                    <User size={14} />
-                  </span>
-                  <span className={styles.sharedUserEmail}>
-                    {recipient.fullName || recipient.email}
-                    {recipient.fullName ? <small>{recipient.email}</small> : null}
-                  </span>
-                  <span className={styles.sharedUserPendingBadge}>Pending</span>
-                  <button
-                    type="button"
-                    className={styles.sharedUserRemoveBtn}
-                    onClick={() => onRecipientRemove(recipient.email)}
-                    disabled={isSharing}
-                    aria-label={`Remove ${recipient.email}`}
-                    title="Remove pending access"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))}
+
             </div>
           ) : (
             <p className={styles.sharedUsersEmpty}>Only you have access right now.</p>
@@ -691,7 +679,7 @@ const ShareReportModal = ({
                     type="button"
                     onClick={() => onRecipientRemove(recipient.email)}
                     disabled={isSharing}
-                    aria-label={`Remove ${recipient.email}`}
+                    aria-label={`Remove selected ${recipient.email}`}
                   >
                     <X size={13} />
                   </button>
@@ -703,42 +691,57 @@ const ShareReportModal = ({
                 type="text"
                 value={email}
                 placeholder={selectedRecipients.length ? 'Add another person' : 'Name or email'}
-                onChange={(event) => onEmailChange(event.target.value)}
+                onChange={(event) => { onEmailChange(event.target.value); setActiveSuggestion(''); }}
+                disabled={isSharing}
                 onKeyDown={(event) => {
-                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') onShare(false);
+                  if (event.nativeEvent.isComposing) return;
+                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); onShare(false); return; }
+                  if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && suggestions.length) {
+                    event.preventDefault();
+                    const next = activeIndex < 0 ? (event.key === 'ArrowDown' ? 0 : suggestions.length-1)
+                      : (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length;
+                    setActiveSuggestion(suggestions[next].email);
+                  } else if (event.key === 'Enter') {
+                    event.preventDefault();
+                    if (activeIndex >= 0) selectRecipient(suggestions[activeIndex]);
+                    else if (!commitEmail() && email.trim() && suggestions.length) selectRecipient(suggestions[0]);
+                  } else if (event.key === 'Tab') { commitEmail(); }
+                  else if (event.key === 'Backspace' && !email && selectedRecipients.length) onRecipientRemove(selectedRecipients.at(-1).email);
+                  else if (event.key === 'Escape') setActiveSuggestion('');
+                }}
+                onPaste={(event) => {
+                  const values = [...new Set((event.clipboardData.getData('text') || '').trim().split(/[\s,;]+/).filter(Boolean))];
+                  if (values.length > 1 && values.every(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))) {
+                    event.preventDefault();
+                    values.forEach(value => selectRecipient(suggestions.find(person => person.email === value.toLowerCase()) || {email:value.toLowerCase()}));
+                  }
                 }}
                 autoComplete="off"
+                role="combobox"
                 aria-autocomplete="list"
+                aria-expanded={true}
+                aria-activedescendant={activeIndex >= 0 ? `share-suggestion-${activeIndex}` : undefined}
                 aria-controls="share-email-suggestions"
                 autoFocus
               />
             </div>
-            <button
-              type="button"
-              className={styles.shareAddBtn}
-              onClick={() => onShare(true)}
-              disabled={isSharing || (!email.trim() && selectedRecipients.length === 0)}
-              aria-label="Add people"
-              title="Add people"
-            >
-              <Plus size={18} />
-            </button>
+
           </div>
           <div className={styles.shareSuggestions} id="share-email-suggestions" role="listbox">
             {isLoadingSuggestions ? (
               <p className={styles.shareSuggestionState}>Loading people...</p>
             ) : suggestions.length ? (
-              suggestions.map((suggestion) => (
+              suggestions.map((suggestion, index) => (
                 <button
                   type="button"
                   className={styles.shareSuggestionOption}
                   key={suggestion.email}
-                  onPointerDown={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onSuggestionSelect(suggestion);
-                  }}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => selectRecipient(suggestion)}
+                  disabled={isSharing}
+                  id={`share-suggestion-${index}`}
                   role="option"
+                  aria-selected={activeIndex === index}
                 >
                   <span className={styles.sharedUserAvatar}>
                     <User size={14} />
@@ -757,7 +760,7 @@ const ShareReportModal = ({
 
         {error && <p className={styles.shareError}>{error}</p>}
         {!error && notice && <p className={styles.shareNotice}>{notice}</p>}
-        <p className={styles.fieldHint}>Select people from the list, or enter emails separated by commas.</p>
+        <p className={styles.fieldHint}>Select a person, or type an email and press Enter to add another.</p>
 
         <div className={styles.confirmActions}>
           <button type="button" className={styles.secondaryBtn} onClick={onClose}>Cancel</button>
@@ -1015,15 +1018,6 @@ const getActiveShareEmailToken = (value = '') => {
   const parts = String(value || '').split(',');
   return String(parts[parts.length - 1] || '').trim().toLowerCase();
 };
-
-const removeActiveShareEmailToken = (value = '') => (
-  String(value || '')
-    .split(',')
-    .slice(0, -1)
-    .map((item) => item.trim())
-    .filter(Boolean)
-    .join(', ')
-);
 
 const getShareSuggestionMatchRank = (profile, token) => {
   if (!token) return 4;
@@ -2573,10 +2567,16 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
     pdf.save(`${docMeta.title.replace(/\s+/g, '_')}_Report.pdf`);
   };
 
-  const handleExportPreview = () => {
-    exportPageCountRef.current = totalVisiblePageCount;
-    setExportPreviewPages(Array.from({ length: totalVisiblePageCount }, (_, index) => ({ label: `Page ${index + 1}` })));
-    setExportPreviewImage('standard-page-view');
+  const verifyCurrentReportScope = () => authorizeReportScope(supabase,{reportId,layout:getSavedReportState({
+    mode:type,elements,pageCount:visiblePageCount,selections,comparisonSelections,reportSettings,
+  })});
+  const handleExportPreview = async () => {
+    try {
+      await verifyCurrentReportScope();
+      exportPageCountRef.current = totalVisiblePageCount;
+      setExportPreviewPages(Array.from({ length: totalVisiblePageCount }, (_, index) => ({ label: `Page ${index + 1}` })));
+      setExportPreviewImage('standard-page-view');
+    } catch(error) { alert(error.message || 'Report scope could not be verified.'); }
   };
 
   const loadShareEmailDirectory = async () => {
@@ -2844,7 +2844,7 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
 
     if (error) {
       console.error('Failed to mark report as shared:', error.message);
-      setShareError('Couldn’t share the report. Please try again.');
+      setShareError(error.code === '42501' ? error.message : 'Couldn’t share the report. Please try again.');
       setIsSharing(false);
       return;
     }
@@ -2866,6 +2866,8 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
   };
 
   const handleDownloadPDF = async () => {
+    try { await verifyCurrentReportScope(); }
+    catch(error) { setExportPreviewImage('');setExportPreviewPages([]);alert(error.message || 'Report scope could not be verified.');return; }
     const pages = exportPreviewImage ? await capturePreviewPages() : await captureReportPages();
     const fallbackPages = pages.length ? pages : await captureReportPages();
     if (!fallbackPages.length || fallbackPages.length < totalVisiblePageCount) {
@@ -2916,6 +2918,7 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
         title: docMeta.title, author: docMeta.author, period: docMeta.period,
         date: docMeta.date, layout_data: savedState,
       };
+      await authorizeReportScope(supabase,{reportId,layout:savedState});
       const thumbnailRevision = await getReportThumbnailRevision(payload);
       try {
         const directory = await loadReportPreviewDirectory();
@@ -2944,7 +2947,7 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
       return savedReportId;
     } catch (error) {
       console.error('Failed to save report:', error.message);
-      if (mountedRef.current) alert(error.message === 'Charts are still loading. Try again once they finish.'
+      if (mountedRef.current) alert(error.reportScope || error.code === '42501' || error.message === 'Charts are still loading. Try again once they finish.'
         ? error.message : 'Couldn’t save the report. Please try again.');
       return false;
     } finally {
@@ -4295,7 +4298,7 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
               ? currentRecipients
               : [...currentRecipients, { ...suggestion, email }]
           ));
-          setShareEmail(removeActiveShareEmailToken(shareEmail));
+          setShareEmail('');
           setShareError('');
           setShareNotice('');
         }}

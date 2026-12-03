@@ -51,22 +51,23 @@
   justify-content: center;
   gap: 8px;
   min-height: 42px;
-  padding: 0 16px;
+  padding: 0 12px;
   border: 1px solid var(--checkit-green, #34524d);
   border-radius: 8px;
   background: var(--checkit-green, #34524d);
   color: #fff;
   font: inherit;
   font-size: .8125rem;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
-  box-shadow: 0 2px 4px rgba(35, 55, 45, .08);
-  transition: background 160ms ease, box-shadow 160ms ease;
+  box-shadow: none;
+  transition: background-color 160ms ease, border-color 160ms ease;
 }
 
 .inviteTrigger:hover {
   background: var(--checkit-green-dark, #28423e);
-  box-shadow: 0 4px 10px rgba(35, 55, 45, .12);
+  border-color: var(--checkit-green-dark, #28423e);
+  box-shadow: none;
 }
 
 .toolbar {
@@ -995,7 +996,6 @@
   background: #fff1f2;
 }
 
-.saveAccessButton,
 .saveMemberButton,
 .resendInviteButton,
 .editProfileButton {
@@ -1015,14 +1015,12 @@
   cursor: pointer;
 }
 
-.saveAccessButton:hover:enabled,
 .saveMemberButton:hover:enabled,
 .resendInviteButton:hover:enabled,
 .editProfileButton:hover:enabled {
   background: var(--checkit-green-dark, #28423e);
 }
 
-.saveAccessButton:focus-visible,
 .saveMemberButton:focus-visible,
 .resendInviteButton:focus-visible,
 .editProfileButton:focus-visible {
@@ -1030,7 +1028,6 @@
   outline-offset: 2px;
 }
 
-.saveAccessButton:disabled,
 .saveMemberButton:disabled,
 .resendInviteButton:disabled,
 .removeFromProfileButton:disabled {
@@ -1370,7 +1367,9 @@
 }
 
 /* Team access, organizational groups and invitation batches. */
-.groupFilter { min-height: 40px; max-width: 100%; padding: 0 12px; border: 1px solid var(--checkit-border); border-radius: 8px; background: var(--checkit-panel); color: var(--checkit-ink); font: inherit; }
+.groupFilterControl { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.groupFilter { box-sizing: border-box; width: 100%; min-height: 40px; max-width: 100%; padding: 0 40px 0 12px; border: 1px solid var(--checkit-border); border-radius: 8px; background: var(--checkit-panel); color: var(--checkit-ink); font: inherit; appearance: none; cursor: pointer; }
+.groupFilterControl > svg { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); color: var(--checkit-muted, #63756b); pointer-events: none; }
 .groupBadges { display: flex; flex-wrap: wrap; gap: 5px; }
 .groupBadges:empty { display: none; }
 .groupBadges > span { padding: 3px 6px; border-radius: 5px; background: #edf2ee; color: #52675b; font-size: .6875rem; }
@@ -1428,7 +1427,7 @@
   .teamHeader { align-items: flex-start; gap: 16px; }
   .toolbar { gap: 12px; }
   .searchField { flex: 1 1 100%; width: 100%; }
-  .groupFilter { width: 100%; }
+  .groupFilterControl { width: 100%; }
   .memberCard { padding: 16px; }
   .inviteModalHeader, .inviteModalBody, .inviteModalFooter { padding: 18px 20px; }
 }
@@ -1444,22 +1443,9 @@
 .inviteModalFooter .primaryButton, .inviteModalFooter .cancelButton { font-size: .875rem; }
 .modalHeader h2 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
 
-.manageRolesButton { padding: 10px 14px; border: 1px solid var(--checkit-border); border-radius: 8px; background: white; color: var(--checkit-ink); font: inherit; cursor: pointer; }
-.manageRolesButton:disabled { opacity: .5; cursor: default; }
-.rolesModal { width: min(520px, calc(100vw - 32px)); }
-.customRoleForm { display: grid; gap: 20px; padding: 20px 24px 24px; }
-.customRoleForm > label { display: grid; gap: 8px; font-size: .8125rem; font-weight: 500; }
-.customRoleForm .input { width: 100%; min-height: 42px; }
-.rolePermissionChoices { display: grid; gap: 14px; margin: 0; padding: 16px; border: 1px solid var(--checkit-border); border-radius: 8px; }
-.rolePermissionChoices legend { padding: 0 6px; font-size: .8125rem; font-weight: 500; }
-.rolePermissionChoices label { display: flex; align-items: center; gap: 10px; }
-.rolePermissionChoices input { accent-color: #34524d; }
-.customRoleActions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
-.customRoleActions .removeFromProfileButton { margin-right: auto; }
-.manageRolesButton:focus-visible, .customRoleForm button:focus-visible { outline: 2px solid #34524d; outline-offset: 3px; }
 
 /* Teams directory: consistent controls and a distinct location summary. */
-.headerActions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.headerActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 320px) auto; gap: 16px; }
 .searchField { width: 100%; }
 .memberGrid { gap: 20px; align-items: stretch; }
@@ -1492,7 +1478,6 @@
 .scopeEditor { border: 1px solid var(--checkit-border, #d0dad2); border-radius: 10px; padding: 16px; }
 .scopeEditor > summary { cursor: pointer; font-size: .875rem; font-weight: 500; }
 .scopeEditor[open] > summary { margin-bottom: 20px; }
-.scopeEditor > .saveAccessButton { margin-top: 20px; }
 .scopeEditor > p[role] { margin: 12px 0 0; }
 .accessFields { gap: 20px; }
 .accessFields > label { gap: 8px; }
@@ -1505,10 +1490,8 @@
 .locationOptions { display: grid; gap: 4px; max-height: 230px; overflow-y: auto; }
 .locationChoice { display: grid !important; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start !important; gap: 10px !important; padding: 9px 8px; border-radius: 6px; cursor: pointer; }
 .locationChoice:hover, .locationChoice:has(input:checked) { background: #eaf1eb; }
-.locationChoice input { width: 15px; height: 15px; margin: 2px 0 0; }
+.locationChoice input { width: 15px; height: 15px; margin: 2px 0 0; accent-color: #34524d; }
 .locationChoice > span { overflow-wrap: anywhere; }
-.customRoleForm { gap: 24px; }
-.customRoleActions { padding-top: 16px; border-top: 1px solid var(--checkit-border, #d0dad2); }
 .memberModal :is(input, select, textarea, button) { font-family: inherit; }
 .memberModal :is(input, select, textarea) { box-sizing: border-box; }
 @media (max-width: 760px) {
@@ -1519,7 +1502,7 @@
 @media (max-width: 600px) {
   .toolbar { grid-template-columns: minmax(0, 1fr); }
   .headerActions { width: 100%; }
-  .headerActions > button { flex: 1 1 auto; }
+  .headerActions > button { flex: 0 1 auto; }
   .memberGrid { gap: 14px; }
   .memberCard { padding: 16px; min-height: 144px; }
   .scopeSummary { margin-inline: 20px; padding: 14px; }
@@ -1530,4 +1513,220 @@
   .scopeList li, .locationChoice { column-gap: 8px; }
 }
 
-.rolesModal { width: min(560px, calc(100vw - 32px)); margin: auto; padding: 0; background: var(--checkit-panel, #fbfcfa); }
+
+/* Grouped teams and per-type location dropdowns. */
+.memberGroups { display: grid; gap: 32px; max-width: 1120px; margin-inline: auto; }
+.memberGroup { min-width: 0; }
+.memberGroupHeading { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.memberGroupHeading h3 { margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.locationDropdown { min-width: 0; border: 1px solid var(--checkit-border, #d0dad2); border-radius: 8px; background: var(--checkit-panel, #fbfcfa); }
+.locationDropdown > summary { display: flex; align-items: center; gap: 10px; padding: 12px; font-size: .8125rem; cursor: pointer; list-style: none; }
+.locationDropdown > summary::-webkit-details-marker { display: none; }
+.locationDropdown > summary > .selectionCount { margin-left: auto; white-space: nowrap; }
+.locationDropdown > summary > svg { flex: 0 0 auto; transition: transform 160ms ease; }
+.locationDropdown[open] > summary > svg { transform: rotate(180deg); }
+.locationDropdown > summary:focus-visible { outline: 2px solid #34524d; outline-offset: 2px; border-radius: 8px; }
+.locationDropdown > summary[aria-disabled="true"] { opacity: .6; cursor: default; }
+.locationDropdownPanel { display: grid; gap: 10px; padding: 12px; border-top: 1px solid var(--checkit-border, #d0dad2); }
+.locationDropdownPanel .locationChoice { grid-template-columns: 16px minmax(0, 1fr); }
+.locationDropdownPanel .locationSearch { flex-basis: auto; }
+.memberDetailsDialog .roleFeedback { margin: 0 24px 24px; }
+@media (max-width: 600px) {
+  .memberGroups { gap: 24px; }
+  .memberDetailsDialog .roleFeedback { margin-inline: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .locationDropdown > summary > svg { transition: none; }
+}
+
+
+.inviteGroupField { min-width: 0; padding: 0; margin: 0; border: 0; }
+.inviteGroupField > legend { padding: 0; margin-bottom: 8px; font-size: .8125rem; font-weight: 500; }
+.inviteGroupField summary > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Role/group management: shared sizing, spacing and control alignment. */
+.manageRolesButton,
+.manageGroupsButton,
+.definitionAddButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--checkit-border, #d0dad2);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--checkit-green, #34524d);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(24,43,34,.04);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.manageRolesButton:hover:enabled,
+.manageGroupsButton:hover:enabled,
+.definitionAddButton:hover:enabled {
+  background: #f0f5f1;
+  border-color: #9fb5a8;
+}
+.manageRolesButton:disabled,
+.manageGroupsButton:disabled,
+.definitionAddButton:disabled { opacity: .5; cursor: default; }
+.manageRolesButton:focus-visible,
+.manageGroupsButton:focus-visible,
+.customRoleForm button:focus-visible { outline: 2px solid #34524d; outline-offset: 3px; }
+.manageRolesButton svg,
+.manageGroupsButton svg,
+.definitionAddButton svg { flex: 0 0 auto; }
+.headerActions > .inviteTrigger { min-height: 44px; }
+
+.rolesModal {
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(800px, calc(100dvh - 40px));
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #d6e0d9;
+  border-radius: 18px;
+  background: #f8faf8;
+  color: var(--checkit-ink, #15201f);
+  box-shadow: 0 28px 80px rgba(20,38,29,.2);
+}
+.rolesModal *, .rolesModal *::before, .rolesModal *::after { box-sizing: border-box; }
+.rolesModal::backdrop { background: rgba(21,32,27,.4); backdrop-filter: blur(4px); }
+.rolesModal .memberDetailsHeader {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 22px 24px;
+  border-bottom: 1px solid #e1e8e3;
+  background: #fff;
+}
+.managerHeading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.managerHeadingIcon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border: 1px solid #dde8df;
+  border-radius: 11px;
+  background: #eff5f0;
+  color: var(--checkit-green, #34524d);
+}
+.rolesModal .memberDetailsHeader h2 { font-size: 1.125rem; line-height: 1.4; letter-spacing: -.015em; }
+.rolesModal .memberDetailsHeader .iconButton { width: 36px; height: 36px; border-radius: 9px; }
+.customRoleForm { display: grid; gap: 20px; padding: 24px; }
+.customRoleForm > label,
+.definitionChooser > label,
+.definitionEditor > label,
+.groupDefinition > label,
+.roleDeleteConfirmation label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: .8125rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.customRoleForm .input { width: 100%; min-width: 0; min-height: 44px; border-radius: 10px; font-size: .875rem; font-weight: 400; }
+.customRoleForm p { margin: 0; line-height: 1.55; }
+.definitionChooser {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #dce6de;
+  border-radius: 12px;
+  background: #f0f5f1;
+}
+.definitionAddButton { background: var(--checkit-green, #34524d); border-color: var(--checkit-green, #34524d); color: #fff; }
+.definitionAddButton:hover:enabled { background: #28423e; border-color: #28423e; }
+.managerSelect { position: relative; display: block; min-width: 0; width: 100%; }
+.managerSelect .input { appearance: none; padding: 10px 40px 10px 12px; line-height: 20px; background: #fff; }
+.managerSelect > svg { position: absolute; top: 50%; right: 14px; transform: translateY(-50%); color: #62776b; pointer-events: none; }
+.customRoleForm .input:focus { border-color: #6d9381; box-shadow: 0 0 0 3px rgba(52,82,77,.12); }
+.customRoleForm .input:disabled { background: #f2f5f2; color: #6b7b70; }
+.definitionEditor { display: grid; gap: 20px; min-width: 0; padding: 20px; border: 1px solid #e0e7e1; border-radius: 12px; background: #fff; }
+.groupDefinition { display: grid; gap: 20px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.groupDefinition .locationChoices { gap: 10px; padding: 0; border: 0; }
+.rolePermissionChoices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 12px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.rolePermissionChoices legend { padding: 0; margin-bottom: 12px; font-size: .8125rem; font-weight: 500; line-height: 1.4; }
+.rolePermissionChoices label { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 42px; padding: 10px; border: 1px solid #e1e8e3; border-radius: 8px; font-size: .8125rem; line-height: 1.4; cursor: pointer; }
+.rolePermissionChoices label:has(input:checked) { background: #f3f7f3; border-color: #d5e3d8; }
+.rolePermissionChoices input[type="checkbox"] { width: 16px; height: 16px; margin: 0; flex: 0 0 auto; accent-color: #34524d; }
+.rolePermissionChoices .selectAllPermissions,
+.rolePermissionChoices .selectAllPermissions:has(input:checked) { grid-column: 1 / -1; min-height: 32px; padding: 0 0 14px; margin-bottom: 2px; border: 0; border-bottom: 1px solid #e1e8e3; border-radius: 0; background: transparent; }
+.roleDeleteConfirmation { display: grid; gap: 12px; margin: 0; padding: 14px; border: 1px solid #efd9d3; border-radius: 10px; background: #fff7f4; overflow-wrap: anywhere; }
+.customRoleForm > [role="status"],
+.customRoleForm > [role="alert"] { padding: 12px 14px; border: 1px solid #d9e6dc; border-radius: 10px; background: #eef5ef; color: #345b44; font-size: .8125rem; }
+.customRoleForm > [role="alert"] { border-color: #efd9d3; background: #fff5f2; color: #943f2b; }
+.customRoleActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; padding-top: 18px; border-top: 1px solid #e1e8e3; }
+.customRoleActions > button { min-height: 42px; padding: 10px 14px; border-radius: 9px; line-height: 1.4; }
+.customRoleActions .removeFromProfileButton { margin-right: auto; }
+.customRoleActions .cancelButton { margin: 0; }
+@media (max-width: 480px) {
+  .rolesModal { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); border-radius: 14px; }
+  .rolesModal .memberDetailsHeader { padding: 18px; }
+  .customRoleForm { gap: 16px; padding: 18px; }
+  .definitionChooser { grid-template-columns: minmax(0,1fr); padding: 14px; }
+  .definitionAddButton { width: 100%; }
+  .definitionEditor { gap: 18px; padding: 16px; }
+  .rolePermissionChoices { grid-template-columns: minmax(0,1fr); }
+  .customRoleActions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .customRoleActions > button { width: 100%; margin: 0; }
+  .customRoleActions .saveMemberButton { grid-column: -2 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .manageRolesButton, .manageGroupsButton, .definitionAddButton { transition: none; }
+}
+
+/* Direct member access uses the same select spacing as the role/group managers. */
+.accessFields > label { display: grid; gap: 8px; min-width: 0; }
+.accessFields .managerSelect .input { min-height: 44px; font-size: .875rem; border-radius: 10px; padding-right: 40px; }
+.saveConfirmation { position: sticky; bottom: 16px; z-index: 3; display: flex; align-items: center; gap: 10px; margin: 0 24px 24px; padding: 13px 15px; border: 1px solid #c8dfce; border-radius: 10px; background: #edf7ef; color: #2e6040; font-size: .875rem; line-height: 1.45; box-shadow: 0 4px 18px rgba(25,60,35,.08); }
+.saveConfirmation svg { flex: 0 0 auto; }
+@media (max-width:480px) { .saveConfirmation { margin: 0 18px 18px; bottom: 12px; } }
+
+.locationTree { display: grid; gap: 18px; max-height: 360px; overflow: auto; }
+.locationArea { min-width: 0; }
+.locationArea h4 { margin: 0 0 8px; font-size: .8125rem; color: var(--checkit-muted, #63756b); }
+.locationBranch { border: 1px solid var(--checkit-border, #d0dad2); border-radius: 8px; margin-top: 8px; background: #fff; }
+.locationBranch > summary { display: flex; gap: 10px; align-items: center; padding: 12px; cursor: pointer; list-style: none; font-size: .875rem; }
+.locationBranch > summary::-webkit-details-marker { display: none; }
+.locationBranch > summary > svg { flex: 0 0 auto; transform: rotate(-90deg); }
+.locationBranch[open] > summary > svg { transform: rotate(0); }
+.locationBranch > summary > .selectionCount { margin-left: auto; white-space: nowrap; }
+.locationBranchContents { display: grid; gap: 4px; padding: 4px 10px 10px 26px; border-top: 1px solid var(--checkit-border, #d0dad2); }
+
+.unsavedModal { margin: auto; width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 24px; border-radius: 16px; }
+.unsavedModal h2 { margin: 0 0 12px; font-size: 1.125rem; }
+.unsavedModal p { margin: 0 0 20px; line-height: 1.5; }
+.unsavedActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.unsavedActions button { margin: 0; }
+
+.unsavedModal::backdrop { background: rgba(21,32,27,.28); backdrop-filter: blur(2px); }
+
+/* Quiet management actions with clear labels and keyboard focus. */
+.headerActions > .manageRolesButton,
+.headerActions > .manageGroupsButton {
+  padding: 8px 10px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #536b5e;
+  font-size: .8125rem;
+  box-shadow: none;
+}
+.headerActions > .manageRolesButton:hover:enabled,
+.headerActions > .manageGroupsButton:hover:enabled { background: #eaf0eb; border-color: #d5dfd7; color: #34524d; }
+.profileGroups { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.profileGroups li { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 9px; border: 1px solid #dce6de; border-radius: 7px; background: #f1f6f2; color: #3f5a4b; font-size: .8125rem; font-weight: 400; }
+.profileGroups svg { flex: 0 0 auto; }
+.profileGroups span { overflow-wrap: anywhere; }

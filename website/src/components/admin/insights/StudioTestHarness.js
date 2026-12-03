@@ -17,7 +17,7 @@ export async function createStudioHarness() {
     ResizeObserver: class { observe() {} disconnect() {} },
   });
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
-  const state = { reports: new Map(), role: 'admin', rolePermissions: null, reads: [], writes: [], alerts: [], captures: [], pdfs: [], rpcCalls: [], profileError: null };
+  const state = { reports: new Map(), role: 'admin', rolePermissions: null, reads: [], writes: [], alerts: [], captures: [], pdfs: [], rpcCalls: [], scopeError: null, profileError: null, shareMembers: [], shareError: null };
   const originalConsoleError = console.error;
   console.error = (message, ...details) => {
     if (/^Failed to (open report:|save report:|capture export preview page|capture report:)/.test(String(message))) return;
@@ -34,7 +34,7 @@ export async function createStudioHarness() {
       const filters = {};
       let columns = '*';
       const execute = async () => {
-        if (table === 'profile') return { data: state.profileError ? null : { id: account.id, role: state.role }, error: state.profileError || null };
+        if (table === 'profile') return { data: state.profileError ? null : filters.emails ? state.shareMembers.filter(member => filters.emails.includes(member.email)) : filters.id ? { id:account.id,email:account.email,assigned_institute:'ucsd',role:state.role } : state.shareMembers, error:state.profileError || null };
         if (table === 'insight_report_versions') return { data: state.versions?.get(filters.id), error: null };
         if (table !== 'saved_reports') return { data: table === 'areas' ? [{ id: 'ucsd', name: 'UC San Diego' }] : [], error: null };
         if (operation === 'read') {
@@ -71,7 +71,7 @@ export async function createStudioHarness() {
         select(value) { columns = value || '*'; return query; },
         eq(key, value) { filters[key] = value; return query; },
         order() { return query; },
-        in(key, values) { if (key === 'id') filters.ids = values; return query; },
+        in(key, values) { if (key === 'id') filters.ids = values; if (key === 'email') filters.emails = values; return query; },
         update(value) { operation = 'update'; payload = value; return query; },
         insert(value) { operation = 'insert'; payload = value[0]; return query; },
         single: execute, maybeSingle: execute,
@@ -89,6 +89,8 @@ export async function createStudioHarness() {
     removeChannel: async () => {},
     rpc: async (name, payload) => {
       state.rpcCalls.push({ name, payload });
+      if (name === 'update_saved_report_access') return {data:null,error:state.shareError};
+      if (name === 'authorize_report_scope') return {data:!state.scopeError,error:state.scopeError};
       if (name === 'team_permission_status') return { data: { permissions: state.rolePermissions || ['analytics.read','reports.manage'] }, error: null };
       if (name === 'insights_report_workspace') return { data: state.workspace || { workflow: { status: 'draft' }, versions: [], comments: [], actions: [], events: [], members: [{ id: 'owner', label: 'Owner' }, { id: 'editor', label: 'Editor' }], user_id: 'owner', can_edit: true, is_owner: true }, error: state.workspaceError || null };
       if (name === 'insights_report_command') return { data: { id: 'command-result' }, error: state.commandError || null };
@@ -140,7 +142,7 @@ export async function createStudioHarness() {
         if (specifier === 'lucide-react') stub += `export const ${name}=()=>React.createElement('span',{'aria-hidden':true});\n`;
         else if (name === 'Rnd') stub += "export const Rnd=props=>React.createElement('div',{className:props.className,onDoubleClick:props.onDoubleClick},props.children);\n";
         else if (name === 'fetchSensorDirectory') stub += "export const fetchSensorDirectory=async()=>({institutes:[{institute_id:'ucsd',full_name:'UC San Diego'}],sensors:[]});\n";
-        else if (name === 'fetchInstitutionTeamMembers') stub += 'export const fetchInstitutionTeamMembers=async()=>({members:[],currentUserId:"owner"});\n';
+        else if (name === 'fetchInstitutionTeamMembers') stub += 'export const fetchInstitutionTeamMembers=async()=>({members:globalThis.__checkitStudioFixture.shareMembers,currentUserId:"owner"});\n';
         else stub += `export const ${name}=[];\n`;
       }
       target = asModule(stub);
@@ -225,7 +227,7 @@ export async function createStudioHarness() {
       router?.dispose();
       router = null;
       delete globalThis.IntersectionObserver;
-      Object.assign(state, { reports: new Map(), role: 'admin', rolePermissions: null, reads: [], writes: [], alerts: [], captures: [], captureClones: [], captureOptions: [], captureGate: null, pdfs: [], rpcCalls: [], projections: [], batchReads: [], profileError: null, previewReadGate: null, readError: null, writeError: null, noSavedRow: false, writeGate: null, widgetsLoading: false, workspace: null, workspaceError: null, commandError: null, versions: new Map() });
+      Object.assign(state, { reports: new Map(), role: 'admin', rolePermissions: null, reads: [], writes: [], alerts: [], captures: [], captureClones: [], captureOptions: [], captureGate: null, pdfs: [], rpcCalls: [], projections: [], batchReads: [], scopeError: null, profileError: null, shareMembers: [], shareError: null, previewReadGate: null, readError: null, writeError: null, noSavedRow: false, writeGate: null, widgetsLoading: false, workspace: null, workspaceError: null, commandError: null, versions: new Map() });
     },
     async close() { await this.reset(); dom.window.close(); console.error = originalConsoleError; },
   };

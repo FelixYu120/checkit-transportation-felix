@@ -3,6 +3,9 @@ export const PROFILE_UPDATED_EVENT = 'checkit:profile-updated';
 export const PROFILE_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 export const PROFILE_PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp';
 
+let signedPhotoCaches = new WeakMap();
+export function clearProfilePhotoCache() { signedPhotoCaches = new WeakMap(); }
+
 const validPath = (profile) => typeof profile?.avatar_path === 'string'
   && profile.avatar_path.startsWith(`${profile.id}/`)
   && /^[a-f0-9-]{36}\/[a-f0-9-]{36}\.webp$/i.test(profile.avatar_path);
@@ -51,19 +54,35 @@ export async function prepareProfilePhoto(file, crop) {
   }
 }
 
-export async function withProfilePhotos(client, profiles) {
+export async function withProfilePhotos(client, profiles, { viewerId } = {}) {
   const records = profiles.map(profile => ({ ...profile, avatar_url: '' }));
   const paths = [...new Set(records.filter(validPath).map(profile => profile.avatar_path))];
   if (!paths.length) return records;
-  try {
-    const { data, error } = await client.storage.from(PROFILE_PHOTO_BUCKET).createSignedUrls(paths, 3600);
-    if (error) throw error;
-    const urls = new Map((data || []).filter(item => !item.error).map(item => [item.path, item.signedUrl]));
-    return records.map(profile => ({ ...profile, avatar_url: validPath(profile) ? urls.get(profile.avatar_path) || '' : '' }));
-  } catch {
-    // Photos are optional; a storage outage must not hide account or team details.
-    return records;
+  // Cache only when the caller has already verified the viewing identity.
+  // No URLs are persisted, and sign-out clears every identity's cache.
+  let cache;
+  if (viewerId) {
+    if (!signedPhotoCaches.has(client)) signedPhotoCaches.set(client, new Map());
+    const viewers = signedPhotoCaches.get(client);
+    if (!viewers.has(viewerId)) viewers.set(viewerId, new Map());
+    cache = viewers.get(viewerId);
+    for (const [path, entry] of cache) if (entry.expires <= Date.now()) cache.delete(path);
   }
+  const missing = paths.filter(path => !cache?.has(path));
+  const urls = new Map(paths.filter(path => cache?.has(path)).map(path => [path, cache.get(path).url]));
+  try {
+    if (missing.length) {
+      const { data, error } = await client.storage.from(PROFILE_PHOTO_BUCKET).createSignedUrls(missing, 3600);
+      if (error) throw error;
+      for (const item of data || []) {
+        if (!item.error && item.signedUrl && missing.includes(item.path)) {
+          urls.set(item.path, item.signedUrl);
+          cache?.set(item.path, { url: item.signedUrl, expires: Date.now() + 50 * 60 * 1000 });
+        }
+      }
+    }
+  } catch { /* Photos are optional; a storage outage must not hide the directory. */ }
+  return records.map(profile => ({ ...profile, avatar_url: validPath(profile) ? urls.get(profile.avatar_path) || '' : '' }));
 }
 
 async function currentUser(client) {

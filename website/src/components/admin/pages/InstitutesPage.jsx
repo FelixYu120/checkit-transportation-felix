@@ -55,7 +55,7 @@ export default function InstitutesPage() {
                 <div className={styles.cardHeader}>
                   <span className={styles.instituteIcon}><Building2 size={24} aria-hidden="true" /></span>
                 </div>
-                <h2>{getInstituteDisplayName(institute)}</h2>
+                <h2 title={getInstituteDisplayName(institute)}>{getInstituteDisplayName(institute)}</h2>
                 {(institute.area_count != null || institute.location_count != null) && <dl className={styles.metrics}>
                   {institute.area_count != null && <div><dt>Areas</dt><dd>{Number(institute.area_count).toLocaleString()}</dd></div>}
                   {institute.location_count != null && <div><dt>{institute.location_label}</dt><dd>{Number(institute.location_count).toLocaleString()}</dd></div>}
@@ -63,7 +63,7 @@ export default function InstitutesPage() {
                 {institute.area_names?.length > 0 && <div className={styles.areaPreview}>
                   <span className={styles.previewLabel}>Areas</span>
                   <ul className={styles.areaNames}>
-                    {institute.area_names.map(name => <li key={name}>{name}</li>)}
+                    {institute.area_names.map(name => <li key={name} title={name}>{name}</li>)}
                     {institute.area_count > institute.area_names.length && <li className={styles.moreAreas}>+{institute.area_count - institute.area_names.length} more</li>}
                   </ul>
                 </div>}

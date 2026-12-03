@@ -1,0 +1,13 @@
+reset role;
+select pg_temp.assert_true(current_setting('checkit.test.hierarchy_access')=(select md5(coalesce(string_agg(row_to_json(a)::text,',' order by profile_id),'')) from checkit_private.team_access a),'Hierarchy metadata preserves every existing location grant');
+select set_config('checkit.test.ready','true',true);
+select set_config('checkit.test.mfa','true',true);
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000001',true);
+set local role authenticated;
+select pg_temp.assert_true(not exists(select 1 from jsonb_array_elements(public.team_roles_workspace()->'locations') place where place->>'kind' in ('building','corridor') and (place->>'parent_id' is null or place->>'parent_label' is null)),'Every authorized child location has its actual parent metadata');
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000002',true);
+select pg_temp.assert_true(exists(select 1 from jsonb_array_elements(public.team_roles_workspace()->'locations') place where place->>'kind' in ('building','corridor') and place->>'parent_id' is not null),'Building/lane-only administrators receive parent navigation metadata');
+select pg_temp.assert_true(not exists(select 1 from jsonb_array_elements(public.team_roles_workspace()->'locations') place where place->>'kind'='campus'),'Parent navigation does not grant an entire area');
+reset role;
+select pg_temp.assert_true(not has_function_privilege('authenticated','checkit_private.team_location_options(uuid)','execute'),'Hierarchy helper remains private');
+rollback;

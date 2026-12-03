@@ -1,3 +1,4 @@
+import LoadingIndicator from '../controls/LoadingIndicator.jsx';
 import { CHART_COLORS, CHART_HEATMAP_COLORS } from './ChartTheme.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -768,7 +769,7 @@ const TrafficTrendChart = ({ sensorId, filters, type = 'daily', mode = 'combined
   }, [sensorId, type, effectiveFilters]);
 
   if (loading) {
-    return <div className={styles.loading}>Loading traffic trend...</div>;
+    return <div className={styles.loading}><LoadingIndicator size={24} label="Loading chart" /></div>;
   }
 
   if (!chartData.length) {

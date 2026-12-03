@@ -170,3 +170,14 @@ test('custom report permission controls the effective Studio role and missing au
   await assert.rejects(resolveReportRole(client(null), 'field_operator'), /could not be verified/);
   assert.equal(await resolveReportRole({}, 'admin'), 'admin');
 });
+
+
+test('report captures require a positive live server scope decision',async()=>{
+ const {authorizeReportScope}=await import('./ReportSafety.js');
+ const calls=[];const client={rpc:async(name,payload)=>{calls.push({name,payload});return {data:true,error:null};}};
+ await authorizeReportScope(client,{reportId:'report-1',layout:{elements:[]}});
+ assert.deepEqual(calls,[{name:'authorize_report_scope',payload:{p_report_id:'report-1',p_layout_data:{elements:[]}}}]);
+ for(const response of [{data:false,error:null},{data:null,error:{code:'42501',message:'Outside your location access.'}},{data:null,error:{code:'PGRST202'}}]){
+  await assert.rejects(authorizeReportScope({rpc:async()=>response}),error=>error.reportScope===true);
+ }
+});

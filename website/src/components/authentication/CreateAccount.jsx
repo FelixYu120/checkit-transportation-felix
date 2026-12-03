@@ -150,7 +150,9 @@ function CreateAccount() {
             const identity = await supabase.auth.getUser();
             if (identity.error) throw identity.error;
             const user = identity.data?.user;
-            if (!user?.id) throw new Error('Your invitation session has expired. Reopen the invitation to retry.');
+            if (!user?.id || user.id !== inviteUserId || user.email !== email) {
+                throw new Error('Your invitation session has changed. Reopen the invitation to retry.');
+            }
             const invitation = await supabase.rpc('invitation_setup_status');
             if (invitation.error) throw invitation.error;
             if (invitation.data?.eligible !== true || invitation.data.user_id !== user.id) {
@@ -259,6 +261,8 @@ function CreateAccount() {
                             placeholder="name@organization.com"
                             autoComplete="section-checkit-transportation username"
                             readOnly
+                            aria-readonly="true"
+                            onInput={event => { event.currentTarget.value = email; }}
                             required
                         />
                     </div>

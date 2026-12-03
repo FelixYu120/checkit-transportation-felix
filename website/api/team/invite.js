@@ -203,18 +203,24 @@ export default async function handler(req, res) {
     const currentRole = normalizeRole(currentProfile?.role);
     const isCheckItAdmin = currentRole === "checkit_admin";
     const isInstitutionAdmin = currentRole === "admin";
-    if (!isCheckItAdmin && !isInstitutionAdmin) {
-      return res.status(403).json({ error: "Only admins can invite team members." });
+    const authority = await callSupabase('/rest/v1/rpc/team_permission_status', { method: 'POST', token: accessToken, body: {} });
+    if (authority?.invite_users_version !== 1 || authority.access_version !== 2 || authority.profile_id !== currentUser?.id || normalizeRole(authority.role) !== currentRole || !Array.isArray(authority.permissions)) {
+      return res.status(503).json({ error: 'Invitation permissions setup is not finished for this platform.' });
     }
-
+    if (!authority.permissions.includes('team.users.invite')) {
+      return res.status(403).json({ error: 'Invite users permission is required.' });
+    }
+    const isDelegate = !isCheckItAdmin && !isInstitutionAdmin;
     const allowedRoles = isCheckItAdmin
       ? new Set(["checkit_admin", "checkit_field_operator", "admin", "field_operator", "viewer"])
-      : new Set(["admin"]);
+      : new Set(isInstitutionAdmin ? ['admin'] : ['field_operator', 'viewer']);
     if (!allowedRoles.has(requestedRole)) {
       return res.status(403).json({ error: "You cannot invite a member with that role." });
     }
 
     if (isInstitutionAdmin && requestedCustomRoleId) return res.status(403).json({ error: 'Only System Admins can assign custom roles.' });
+
+    if (isDelegate && (!['viewer','field_operator'].includes(currentRole) || !['viewer','field_operator'].includes(requestedRole))) return res.status(403).json({ error: 'Choose an institution role within your invitation authority.' });
 
     const assignedInstitute = isCheckItAdmin
       ? (body?.assigned_institute || currentProfile?.assigned_institute || null)
@@ -246,6 +252,8 @@ export default async function handler(req, res) {
       await sendPendingInvitationEmail(authUser, email, currentUser.id, reservation.id);
       return res.status(200).json({ok: true, email, role: normalizeRole(existingProfile.role), redirectTo: new URL('/signup', APP_PUBLIC_URL).href});
     }
+
+    if (isDelegate && (requestedRole !== 'field_operator' || !requestedCustomRoleId)) return res.status(403).json({ error: 'Choose an institution role within your invitation authority.' });
 
     const reservation = await callSupabase('/rest/v1/rpc/reserve_team_invitation', {
       method: 'POST', token: accessToken,
@@ -285,6 +293,7 @@ export default async function handler(req, res) {
     return res.status(200).json({ok: true, email, role: requestedRole, redirectTo});
   } catch (err) {
     console.error("Transportation Invite Error:", err);
+    if (err.code === 'PGRST202' || err.code === '42883') return res.status(503).json({ error: 'Invitation permissions setup is not finished for this platform.' });
     if (err.code === 'P0429') {
       res.setHeader('Retry-After', '60');
       return res.status(429).json({ error: 'Invite limit reached. Wait before trying again.' });

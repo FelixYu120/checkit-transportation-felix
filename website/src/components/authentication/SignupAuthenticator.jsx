@@ -89,20 +89,23 @@ export default function SignupAuthenticator({ onStatusChange, userId, disabled =
   });
 
   return <section ref={section} className={styles.signupAuthenticator} aria-label="Optional authenticator" aria-busy={busy}>
+    <div className={styles.authenticatorHeader}><h3>Two-step verification</h3><span className={styles.optionalBadge}>Optional</span></div>
     {error && <p className={styles.errorMessage} role="alert">{error}</p>}
     {!ready ? <button type="button" className={styles.textLink} onClick={() => void retry()} disabled={busy || disabled}>{busy ? 'Checking authenticator…' : 'Retry authenticator check'}</button> : verified ? <p className={styles.authenticatorStatus} role="status">Two-step verification enabled.</p> : <>
       {!started && <><button type="button" className={styles.authenticatorButton} disabled={busy || disabled} onClick={() => void enroll()}>{busy ? 'Setting up…' : 'Set up two-step verification (optional)'}</button><p className={styles.authenticatorHint}>Use Google Authenticator or Microsoft Authenticator.</p></>}
       {setup && <div className={styles.mfaSetup}>
-        <p>Scan with Google Authenticator or Microsoft Authenticator.</p>
+        <div className={styles.mfaStepHeading}><span className={styles.mfaStepNumber} aria-hidden="true">1</span><span>Scan the QR code</span></div>
+        <p>Use Google Authenticator or Microsoft Authenticator.</p>
         <img src={setup.image} className={styles.mfaQr} alt="Authenticator setup QR code" />
         <details><summary>Can’t scan?</summary><code className={styles.mfaSecret} data-mfa-secret>{setup.secret}</code></details>
       </div>}
       {pendingFactorId && !setup && <button type="button" className={styles.authenticatorButton} disabled={busy || disabled} onClick={() => void enroll()}>New setup code</button>}
       {started && <>
         {!setup && factors.length > 1 && <div className={styles.fieldGroup}><label htmlFor="signup-authenticator">Authenticator</label><select id="signup-authenticator" className={styles.input} disabled={busy || disabled} value={factorId} onChange={event => { setFactorId(event.target.value); setCode(''); }}>{factors.map(factor => <option key={factor.id} value={factor.id}>{factor.friendly_name || 'Authenticator'}</option>)}</select></div>}
-        <div className={styles.fieldGroup}><label htmlFor="signup-authenticator-code">Authenticator code</label><input id="signup-authenticator-code" ref={codeInput} className={styles.input} value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" maxLength={6} disabled={busy || disabled} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void verify(); } }} /></div>
+        {setup && <div className={styles.mfaStepHeading}><span className={styles.mfaStepNumber} aria-hidden="true">2</span><span>Verify your authenticator</span></div>}
+        <div className={styles.fieldGroup}><label htmlFor="signup-authenticator-code">6-digit code</label><input id="signup-authenticator-code" ref={codeInput} className={`${styles.input} ${styles.mfaCodeInput}`} placeholder="000000" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" maxLength={6} disabled={busy || disabled} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void verify(); } }} /></div>
         <div className={styles.authenticatorActions}>
-          <button type="button" className={styles.authenticatorButton} onClick={() => void verify()} disabled={busy || disabled}>{phase === 'verifying' ? 'Verifying…' : 'Verify'}</button>
+          <button type="button" className={`${styles.authenticatorButton} ${styles.authenticatorPrimary}`} onClick={() => void verify()} disabled={busy || disabled}>{phase === 'verifying' ? 'Verifying…' : 'Verify'}</button>
           {pendingFactorId && <button type="button" className={styles.textLink} onClick={() => void cancel()} disabled={busy || disabled}>Cancel</button>}
         </div>
       </>}

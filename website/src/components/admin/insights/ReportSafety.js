@@ -144,3 +144,16 @@ export async function resolveReportRole(client, role) {
   if (error || !Array.isArray(data?.permissions) || !data.permissions.includes('analytics.read')) throw new Error('Report permissions could not be verified.');
   return data.permissions.includes('reports.manage') ? normalized : 'viewer';
 }
+
+
+// A live server check before captures/saves; the database also enforces the
+// recorded report/history scope on direct reads, writes and workflow commands.
+export async function authorizeReportScope(client, { reportId = null, layout = null } = {}) {
+  const { data, error } = await client.rpc('authorize_report_scope', {p_report_id:reportId,p_layout_data:layout});
+  if (error || data !== true) {
+    const message = error?.code === 'PGRST202' ? 'Report scope verification is unavailable. Refresh and try again.'
+      : error?.message || 'Report scope could not be verified. Try again.';
+    throw Object.assign(new Error(message),{code:error?.code,reportScope:true});
+  }
+  return true;
+}

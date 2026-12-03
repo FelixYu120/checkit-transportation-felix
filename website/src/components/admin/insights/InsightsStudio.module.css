@@ -1706,7 +1706,8 @@
 }
 
 .shareSuggestionOption:hover,
-.shareSuggestionOption:focus {
+.shareSuggestionOption:focus,
+.shareSuggestionOption[aria-selected="true"] {
   outline: none;
   background: #eef3f1;
 }

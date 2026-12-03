@@ -1,0 +1,27 @@
+reset role;
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000001',true);
+select set_config('checkit.test.ready','true',true);
+select set_config('checkit.test.mfa','true',true);
+update checkit_private.team_role_audit set created_at=clock_timestamp()-interval '1 day';
+update checkit_private.team_group_audit set created_at=clock_timestamp()-interval '1 day';
+set local role authenticated;
+select pg_temp.assert_true((public.team_permission_status()->>'profile_id')::uuid=auth.uid() and public.team_permission_status()->>'role'='checkit_admin' and public.team_permission_status()->>'role_name'='System Admin' and public.team_permission_status()->>'access_mode'='all','System Admin mobile authority matches the portal profile');
+select pg_temp.assert_true((public.team_permission_status()->'permissions') ? 'devices.operate','System Admin receives current sensor permissions');
+select public.save_team_group(null,'a','Shared Mobile Scope','selected',current_setting('checkit.test.report_scope_a')::jsonb,null) as shared_mobile_group \gset
+select public.update_team_member_groups('00000000-0000-0000-0000-000000000004',array['Shared Mobile Scope']);
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000004',true);
+select pg_temp.assert_true(public.team_permission_status()->>'role_name'='Scoped Report Editor' and public.team_permission_status()->>'role'='field_operator','Mobile uses the reusable role name with its compatibility role');
+select pg_temp.assert_true(public.team_permission_status()->'permissions' ? 'reports.manage' and not(public.team_permission_status()->'permissions' ? 'devices.operate'),'A compatibility Field Operator does not acquire sensor authority');
+select pg_temp.assert_true(public.team_permission_status()->'locations'=current_setting('checkit.test.report_scope_a')::jsonb and public.team_permission_status()->'groups'='["Shared Mobile Scope"]'::jsonb,'Mobile scope comes from the same group access as the portal');
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000001',true);
+select public.update_team_member_groups('00000000-0000-0000-0000-000000000004','{}');
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000004',true);
+select pg_temp.assert_true(public.team_permission_status()->'locations'='[]'::jsonb and public.team_permission_status()->>'access_mode'='selected','Leaving the last group returns no mobile location grants');
+select set_config('checkit.test.ready','false',true);
+select pg_temp.expect_error('select public.team_permission_status()','42501');
+select set_config('checkit.test.ready','true',true);
+select set_config('checkit.test.mfa','false',true);
+select pg_temp.expect_error('select public.team_permission_status()','42501');
+reset role;
+select pg_temp.assert_true(not has_function_privilege('anon','public.team_permission_status()','EXECUTE'),'Anonymous users cannot read authority snapshots');
+rollback;

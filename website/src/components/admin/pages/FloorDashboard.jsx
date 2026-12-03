@@ -1,3 +1,4 @@
+import LoadingIndicator from '../controls/LoadingIndicator.jsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams } from 'react-router-dom';
@@ -314,7 +315,7 @@ const FloorDashboard = () => {
         setRefreshVersion((version) => version + 1);
     }, []);
 
-    if (loading) return <div className={styles.loading}>Loading corridor...</div>;
+    if (loading) return <div className={styles.loading}><LoadingIndicator size={24} label="Loading dashboard" /></div>;
 
     const corridorName = sensor?.sensor_name?.trim() || sensor?.corridor_name || formatAdminRouteLabel(corridorId);
     const instituteLabel = instituteName || formatAdminRouteLabel(normalizedCollegeId);

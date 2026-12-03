@@ -1,0 +1,4 @@
+.indicator { display: inline-flex; align-items: center; justify-content: center; min-width: var(--loading-size,18px); min-height: var(--loading-size,18px); vertical-align: middle; }
+.spinner { display: block; box-sizing: border-box; width: var(--loading-size,18px); height: var(--loading-size,18px); border: 2px solid #dce7e0; border-top-color: var(--checkit-green,#34524d); border-radius: 50%; animation: buffer .75s linear infinite; }
+@keyframes buffer { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .spinner { animation: none; border-right-color: var(--checkit-green,#34524d); } }

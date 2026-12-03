@@ -1,29 +1,32 @@
 import EmailLinkConfirmation from './components/authentication/EmailLinkConfirmation.jsx';
-import MfaPage from './components/authentication/MfaPage.jsx';
 import {readMfaStatus,needsMfa} from './components/authentication/mfa.js';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
+
+const MfaPage = lazy(() => import('./components/authentication/MfaPage.jsx'));
 import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 
 // --- Public Components & Pages ---
 import Header from "./components/Header/Header.jsx";
 import AdminHeader from "./components/Header/AdminHeader.jsx";
-import Resources from "./components/pages/Resources.jsx";
-import Terms from "./components/pages/Terms.jsx";
-import Privacy from "./components/pages/Privacy.jsx";
-import Contact from "./components/pages/Contact.jsx";
-import Login from "./components/authentication/Login.jsx";
-import CreateAccount from "./components/authentication/CreateAccount.jsx";
-import ForgotPassword from "./components/authentication/ForgotPassword.jsx";
-import SetPassword from "./components/authentication/SetPassword.jsx";
+const Resources = lazy(() => import('./components/pages/Resources.jsx'));
+const Terms = lazy(() => import('./components/pages/Terms.jsx'));
+const Privacy = lazy(() => import('./components/pages/Privacy.jsx'));
+const Contact = lazy(() => import('./components/pages/Contact.jsx'));
+const SignInPage = lazy(() => import('./components/authentication/SignInPage.jsx'));
+const CreateAccount = lazy(() => import('./components/authentication/CreateAccount.jsx'));
+const ForgotPassword = lazy(() => import('./components/authentication/ForgotPassword.jsx'));
+const SetPassword = lazy(() => import('./components/authentication/SetPassword.jsx'));
 import { isAuthenticationPath, readEmailCallback, resolveEmailCallback } from "./components/authentication/authRedirect.js";
 
 // --- Admin Dashboard Component (Protected Area) ---
-import AdminLayout from './components/admin/layout/AdminLayout.jsx';
-import { AreaOverview, CollegeOverview } from './components/admin/pages/AdminRoutePages.jsx';
-import FloorDashboard from './components/admin/pages/FloorDashboard.jsx'; 
-import InsightsStudio, { InsightBuilderPage } from './components/admin/insights/InsightsStudio.jsx';
-import TeamPage from './components/admin/team/TeamPage.jsx';
-import InstitutesPage from './components/admin/pages/InstitutesPage.jsx';
+const AdminLayout = lazy(() => import('./components/admin/layout/AdminLayout.jsx'));
+const AreaOverview = lazy(() => import('./components/admin/pages/AdminRoutePages.jsx').then(module => ({ default: module.AreaOverview })));
+const CollegeOverview = lazy(() => import('./components/admin/pages/AdminRoutePages.jsx').then(module => ({ default: module.CollegeOverview })));
+const FloorDashboard = lazy(() => import('./components/admin/pages/FloorDashboard.jsx'));
+const InsightsStudio = lazy(() => import('./components/admin/insights/InsightsStudio.jsx'));
+const InsightBuilderPage = lazy(() => import('./components/admin/insights/InsightsStudio.jsx').then(module => ({ default: module.InsightBuilderPage })));
+const TeamPage = lazy(() => import('./components/admin/team/TeamPage.jsx'));
+const InstitutesPage = lazy(() => import('./components/admin/pages/InstitutesPage.jsx'));
 import { PortalProfileContext, usePortalProfile } from './lib/portalProfile.js';
 import { DEFAULT_ADMIN_ROUTE } from './components/admin/routing/AdminRouteUtils.jsx';
 
@@ -73,20 +76,23 @@ function AnalyticsAccessRoute({ isLoggedIn, children }) {
                 if (error) throw error;
                 let accountReady = false;
                 if (hasPortalAccess(data)) {
-                    const mfa = await readMfaStatus(supabase);
+                    const [mfa, readiness] = await Promise.all([
+                        readMfaStatus(supabase), supabase.rpc('portal_account_ready'),
+                    ]);
                     if (mfa.user_id !== userId) throw new Error('Account changed.');
                     if (mfa.ready && needsMfa(mfa)) {
                         if (active && request === latestRequest) setAccess('mfa');
                         return;
                     }
-                    const readiness = await supabase.rpc('portal_account_ready');
                     if (readiness.error) throw readiness.error;
                     accountReady = readiness.data === true;
                 }
 
                 if (active && request === latestRequest) {
                     revoked = !hasPortalAccess(data);
-                    setProfile(accountReady && !revoked ? { ...data, id: userId } : null);
+                    setProfile(current => accountReady && !revoked
+                        ? current?.id === userId && current.role === data.role && current.assigned_institute === data.assigned_institute ? current : { ...data, id: userId }
+                        : null);
                     setAccess(revoked ? 'revoked' : accountReady ? 'allowed' : 'onboarding');
                 }
             } catch (error) {
@@ -99,7 +105,7 @@ function AnalyticsAccessRoute({ isLoggedIn, children }) {
 
         void verifyAccess();
         if (!supabase || !isLoggedIn) return () => { active = false; };
-        const timer = window.setInterval(verifyAccess, 30000);
+        const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') void verifyAccess(); }, 30000);
         const refresh = () => { if (document.visibilityState === 'visible') void verifyAccess(); };
         document.addEventListener('visibilitychange', refresh);
         window.addEventListener('focus', refresh);
@@ -146,6 +152,7 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
             {!isAuthenticationPath(location.pathname) && (isLoggedIn && isAdminRoute ? <AdminHeader /> : <Header />)}
             
             <div className={styles.mainContent} style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
+                <Suspense fallback={<div role="status" style={{ padding: 24 }}>Loading page…</div>}>
                 <Routes>
 
                     {/* ------------------- HOME / MAP ------------------- */}
@@ -200,10 +207,10 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
                     <Route path="/contact" element={<div className={styles.centeredPageShell}><Contact/></div>} />
 
                     {/* ------------------- AUTHENTICATION ------------------- */}
-                    <Route path="/login" element={isLoggedIn ? <Navigate to={DEFAULT_ADMIN_ROUTE} replace /> : <Login page="login" setIsLoggedIn={setIsLoggedIn} />} />
+                    <Route path="/login" element={<SignInPage isLoggedIn={isLoggedIn} setIsLoggedIn={setIsLoggedIn} />} />
                     <Route path="/signup" element={<CreateAccount setIsLoggedIn={setIsLoggedIn} />} />
                     <Route path="/create-account" element={<CreateAccount setIsLoggedIn={setIsLoggedIn} />} />
-                    <Route path="/verify" element={<Login page="verify" setIsLoggedIn={setIsLoggedIn} />} />
+                    <Route path="/verify" element={<SignInPage isLoggedIn={isLoggedIn} setIsLoggedIn={setIsLoggedIn} />} />
                     <Route path="/mfa" element={<MfaPage />} />
                     <Route path="/security" element={<MfaPage />} />
                     <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -211,6 +218,7 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
                     <Route path="/reset-password" element={<SetPassword setIsLoggedIn={setIsLoggedIn} />} />
 
                 </Routes>
+                </Suspense>
             </div>
         </div>
     );
@@ -275,7 +283,10 @@ function AppSession() {
             // account identity still remounts it; private routes still reset.
             const passwordSetupRoute = ['/signup', '/create-account', '/set-password', '/reset-password']
                 .includes(window.location.pathname.replace(/\/+$/, ''));
-            setSessionIdentity(current => !session?.user?.id && passwordSetupRoute
+            // A fresh password sign-in must finish navigation before the login
+            // entry gate can remount and mistake it for an abandoned session.
+            const signInRoute = ['/login', '/verify'].includes(window.location.pathname.replace(/\/+$/, ''));
+            setSessionIdentity(current => signInRoute || (!session?.user?.id && passwordSetupRoute)
                 ? current : session?.user?.id || null);
             setIsLoggedIn(Boolean(session));
             setAuthReady(true);

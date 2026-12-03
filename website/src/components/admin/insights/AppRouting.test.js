@@ -74,6 +74,14 @@ async function mount(path, signedIn = true, profile = { role: 'admin', assigned_
     }
     return prefix + JSON.stringify(asModule(stub));
   });
+  code = code.replace(/import\(["']([^"']+)["']\)/g, (_match, specifier) => {
+    const filename = specifier.split('/').pop().replace('.jsx', '');
+    const names = filename === 'AdminRoutePages' ? ['BuildingRedirect','AreaOverview','CollegeOverview'] : filename === 'InsightsStudio' ? ['InsightsStudio','InsightBuilderPage'] : [filename];
+    let stub = `import React from ${JSON.stringify(reactUrl)};import {Outlet,useParams,useSearchParams,useBlocker} from ${JSON.stringify(routerUrl)};`;
+    for (const name of names) stub += `export function ${name}(props){${name==='InsightBuilderPage'?'useBlocker(false);':''}const params=useParams();const [search]=useSearchParams();return React.createElement('section',{'data-page':'${name}'},'${name}',JSON.stringify(params),props.type||'',search.get('id')||'',React.createElement(Outlet));}`;
+    stub += `export default ${names[0]};`;
+    return `import(${JSON.stringify(asModule(stub))})`;
+  });
   code=code.replaceAll('window.location.replace(', 'globalThis.__checkitRoutingFixture.redirects.push(');
   const app = await import(asModule(code + `\nexport {appRouter};\n// fixture ${++importVersion}`));
   router = app.appRouter;
@@ -120,7 +128,7 @@ test('nested analytics routes retain their route parameters and parent layout', 
 
 test('signed-out visitors cannot enter Insights Studio', async () => {
   await mount('/insights-studio/solo', false);
-  const page = 'Login';
+  const page = 'SignInPage';
   await until(() => document.querySelector(`[data-page="${page}"]`));
   assert.equal(document.querySelector('[data-page="InsightBuilderPage"]'), null);
 });

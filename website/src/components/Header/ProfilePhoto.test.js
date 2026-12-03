@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateProfilePhoto, withProfilePhotos, loadMyProfilePhoto, uploadProfilePhoto, removeProfilePhoto, prepareProfilePhoto, getProfilePhotoCrop } from './ProfilePhoto.js';
+import { validateProfilePhoto, withProfilePhotos, clearProfilePhotoCache, loadMyProfilePhoto, uploadProfilePhoto, removeProfilePhoto, prepareProfilePhoto, getProfilePhotoCrop } from './ProfilePhoto.js';
 
 const id = '00000000-0000-0000-0000-000000000001';
 const otherId = '00000000-0000-0000-0000-000000000002';
@@ -180,4 +180,33 @@ test('upload passes the selected crop to preprocessing before storing the pictur
     assert.equal(receivedFile,file);assert.deepEqual(receivedCrop,crop);return blob;
   }});
   assert.ok(client.calls.some(call=>call.action==='upload'));
+});
+
+
+test('directory refreshes reuse valid photo URLs only for the same verified viewer and client', async () => {
+  const client = clientFixture();
+  const profiles = [{ id, avatar_path: oldPath }];
+  const first = await withProfilePhotos(client, profiles, { viewerId: id });
+  const second = await withProfilePhotos(client, profiles, { viewerId: id });
+  assert.equal(first[0].avatar_url, second[0].avatar_url);
+  assert.equal(client.calls.filter(call => call.action === 'sign').length, 1);
+  await withProfilePhotos(client, profiles, { viewerId: otherId });
+  assert.equal(client.calls.filter(call => call.action === 'sign').length, 2);
+  clearProfilePhotoCache();
+  await withProfilePhotos(client, profiles, { viewerId: id });
+  assert.equal(client.calls.filter(call => call.action === 'sign').length, 3);
+});
+
+test('expired photo URLs are renewed before their server expiry', async () => {
+  const client = clientFixture();
+  const profiles = [{ id, avatar_path: oldPath }];
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  try {
+    await withProfilePhotos(client, profiles, { viewerId: id });
+    now += 51 * 60 * 1000;
+    await withProfilePhotos(client, profiles, { viewerId: id });
+    assert.equal(client.calls.filter(call => call.action === 'sign').length, 2);
+  } finally { Date.now = originalNow; clearProfilePhotoCache(); }
 });

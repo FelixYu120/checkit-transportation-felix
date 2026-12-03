@@ -160,3 +160,58 @@ client-side permission guess when a backend function is absent.
 
 Role changes are edited only after opening a member profile, with Save beside
 Resend invite; team cards show a role badge without editing controls.
+
+
+## Explicit Invite users permission — December 2, 2026
+
+`team.users.invite` appears as **Invite users** in reusable roles. Existing custom
+roles receive no new capability. Built-in institution Admins and System Admins
+retain their established invitation authority. Role and group management do not
+implicitly grant invitation permission. Role managers cannot grant this capability
+unless it is within their own authority; self/stronger/wider role-edit guards remain.
+
+Both the invite and resend controls require current server permission metadata.
+The API rechecks the self-only `team_permission_status` response using the caller's
+token, including rollout version and matching user/role, before a reservation or
+email. Database reservation, service delivery and Auth/profile plan installation
+recheck current permissions, recipient role and location scope. No editable Auth
+metadata or browser-supplied permission array is authoritative. Older permission
+setup fails closed.
+
+Custom-role delegates choose an available institution role whose capabilities are
+within their own. New recipients inherit the sender's effective location and group
+grant from the database. Delegates cannot select protected admin levels or widen
+scope through request fields. Resends retain the recipient's current role/scope and
+require an in-scope target no stronger than the sender. Institution Admins continue
+to invite fixed Admin accounts with inherited scope; System Admins retain protected
+level selection. Shared recipient, actor and institution quotas are unchanged.
+Permission removal, sender scope reduction or recipient-role expansion invalidates
+outstanding delivery/profile creation; no reserved plan bypasses current authority.
+
+The exact installer is `docs/enable-invite-users-permission.sql`, recording migration
+`20261202070000`. It requires the provider-order repair and touches no existing
+profile, custom role, membership or location grant. Apply only this reviewed
+installer, with the matching API/website release; do not run a broad migration push.
+Installation and website/API publication are pending. Felix owns publication.
+
+Rollback-only local tests cover the real Auth/profile trigger sequence, explicit
+permission grants, no automatic role upgrades, invite-only workspace reads,
+protected/foreign/stronger/wider denials, server-inherited scope, resends, live
+revocation after authorization, shared quotas, private helper ACLs and attempts
+by non-inviting role managers to grant invitation permission. API and Teams tests
+cover absent/mismatched/outdated authority, denied reservations, independent
+permission controls and narrower role selection. No real invitations were sent.
+
+```sh
+# Occupancy
+python3 supabase/tests/run_custom_team_roles.py --release-bundle --room-scopes --history-scope-performance --invite-users-permission
+# Transportation
+python3 supabase/tests/run_custom_team_roles.py --release-bundle --location-hierarchy --invite-users-permission
+```
+
+Validation for this change: 174 Occupancy and 179 Transportation Teams checks,
+58 Occupancy API/security and 53 Transportation invitation API checks, both
+complete disposable database fixture chains, changed-file lint and both
+production builds pass. Source is included in the December 2 release. Hosted
+installation and matching API/website publication remain pending; see
+`release-2026-12-02.md` for the current rollout state.
