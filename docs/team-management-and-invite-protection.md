@@ -192,7 +192,9 @@ The exact installer is `docs/enable-invite-users-permission.sql`, recording migr
 `20261202070000`. It requires the provider-order repair and touches no existing
 profile, custom role, membership or location grant. Apply only this reviewed
 installer, with the matching API/website release; do not run a broad migration push.
-Installation and website/API publication are pending. Felix owns publication.
+The exact installer is applied and verified on both live databases. Do not rerun
+it. Matching website/API publication is tracked in `release-2026-12-02.md`; Felix
+owns publication.
 
 Rollback-only local tests cover the real Auth/profile trigger sequence, explicit
 permission grants, no automatic role upgrades, invite-only workspace reads,
@@ -213,5 +215,5 @@ Validation for this change: 174 Occupancy and 179 Transportation Teams checks,
 58 Occupancy API/security and 53 Transportation invitation API checks, both
 complete disposable database fixture chains, changed-file lint and both
 production builds pass. Source is included in the December 2 release. Hosted
-installation and matching API/website publication remain pending; see
-`release-2026-12-02.md` for the current rollout state.
+installation is complete and verified on both projects; see
+`release-2026-12-02.md` for matching API/website rollout status.
