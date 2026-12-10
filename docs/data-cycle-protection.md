@@ -1,5 +1,13 @@
 # Data-cycle protection implementation
 
+December 3, 2026 mobile status update: read-only Apple checks confirm Field Teams
+0.1.0 build 6 is approved and in beta testing for both existing TestFlight
+groups. Native publication is complete; physical-device acceptance and mobile
+source synchronization remain open. See
+[the verified release record](shared-field-teams-access-and-removal.md#december-3-2026-status-verification).
+This updates mobile publication status only; backup/restore activation below
+is not established by a TestFlight release.
+
 These changes are implemented and locally tested; Jonathan authorized GitHub
 publication on November 30, 2026. Publication does not activate backups or apply
 hosted migrations. No verified production backup or cloud restore has run.
@@ -52,8 +60,8 @@ No production records, sensor settings or TLS settings were changed.
   atomic manifest. Existing work survives interrupted writes and remains isolated
   by account/workspace. Protected deletion tombstones prevent stale plaintext
   from restoring deleted work. Unsynced work has no new automatic expiry.
-  Android OS backups are disabled in source/configuration. Native publication
-  and physical-device acceptance are still required. The web preview retains
+  Android OS backups are disabled in source/configuration. Native iOS build 6
+  is published to TestFlight; physical-device acceptance is still required. The web preview retains
   its previous browser-storage behavior and is not Keychain-backed storage.
   Startup also migrates known legacy offline keys for other owners and
   unassigned work without transferring ownership; locked-device failures retry

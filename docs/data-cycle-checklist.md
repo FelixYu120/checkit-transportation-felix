@@ -51,8 +51,12 @@ publication is authorized; backup activation remains pending storage/credentials
 - [ ] Apply `20261130070000_backup_notifications.sql` **only in Occupancy**, after
   the existing platform-notifications migration. Preserve existing admin-only
   inbox visibility.
-- [ ] Publish websites through Felix, deploy Brain and release the updated native
-  Field Teams build through the usual owners.
+- [ ] Publish websites through Felix and deploy Brain through the usual owners.
+- [x] Release the updated native Field Teams build. Read-only December 3, 2026
+  checks confirm build 6 is approved and in both TestFlight groups; see
+  [shared-field-teams-access-and-removal.md](shared-field-teams-access-and-removal.md#december-3-2026-status-verification).
+- [ ] Publish the shared-authority/profile source edits used for build 6 to the
+  mobile repository. Remote main remains `2862a32`; those edits are local.
 - [ ] On a physical phone, verify offline migration, interrupted/locked-device
   writes, account switching, logout, upload retry and successful sync before
   broad rollout. Verify unsynced records remain recoverable by their owner.

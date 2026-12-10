@@ -69,8 +69,8 @@ tests, tsc --noEmit and a production iOS bundle export. Existing account API tes
 pass: Occupancy 52, Transportation 56. These checks do not replace physical-device
 BLE/picker acceptance or a real emailed invitation smoke test.
 
-Field Teams requires a new native TestFlight build/upload and installation; it
-has no configured OTA update channel. The source and compiled bundle are prepared.
+Field Teams has no configured OTA update channel; users must install the native
+TestFlight update. Build 6 publication is complete, as rechecked below.
 The user approved TestFlight build/submission, and version 0.1.0 build 6 is uploaded and assigned to the existing testing groups. Apple approved external beta review; build 6 is in beta testing for both groups. EAS's archive excludes local
 ios/Pods and secrets; the production build generates native files from app.json
 with the existing profile-photo, secure storage and BLE plugins. Website code was
@@ -95,3 +95,17 @@ altool status and App Store Connect independently confirmed VALID processing.
 Final Apple verification: processing VALID, beta review APPROVED, and both
 internal/external build states IN_BETA_TESTING. Both existing groups contain
 build 6 and their group settings match the pre-release snapshot.
+
+## December 3, 2026 status verification
+
+Read-only App Store Connect checks confirm 0.1.0 build 6 is the newest uploaded
+build, processing VALID, review APPROVED and IN_BETA_TESTING internally and
+externally. App Managers and Field Team both contain it. Native publication is
+complete; physical BLE/photo/offline-migration acceptance remains outstanding.
+
+GitHub `FelixYu120/logistic-app` main still matches local HEAD at
+`2862a32a0a24c2f5792270c0accda476d9cfc78c`. The shared-authority/profile edits
+used in build 6 remain uncommitted locally. All seven recorded build-source
+checksums match the current mobile files. Track publishing those source edits
+separately from TestFlight delivery. No source edits, tester settings or release
+states were changed by this verification.
