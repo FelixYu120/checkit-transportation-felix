@@ -39,8 +39,8 @@
 #define CHECKIT_SUPABASE_PUBLISHABLE_KEY ""
 #define CHECKIT_SENSOR_ID ""
 #endif
-#if CHECKIT_CELLULAR && CHECKIT_CELL_SELF_SETUP
-// Cellular self-setup images are shared with other people: no Wi-Fi details.
+#if CHECKIT_CELLULAR
+// Cellular images are shared with field teams: no office Wi-Fi details inside.
 #undef CHECKIT_WIFI_SSID
 #undef CHECKIT_WIFI_PASSWORD
 #define CHECKIT_WIFI_SSID ""
