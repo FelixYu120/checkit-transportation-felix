@@ -1,6 +1,9 @@
 #include "CloudTelemetry.h"
 
 #include <HTTPClient.h>
+#if CHECKIT_CELLULAR
+#include <ModemLink.h>
+#endif
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
@@ -12,6 +15,17 @@
 #include "CheckItConfig.h"
 
 namespace CheckIt {
+
+namespace {
+bool cloudLinkUp() {
+#if CHECKIT_CELLULAR
+  return modemLink().linkUp();
+#else
+  return WiFi.status() == WL_CONNECTED;
+#endif
+}
+}  // namespace
+
 namespace {
 
 // Supabase can rotate hosted projects between Let's Encrypt and Google Trust
@@ -408,6 +422,23 @@ void CloudTelemetry::run() {
       }
     }
 
+#if CHECKIT_CELLULAR
+    {
+      static uint32_t lastTimeSyncMs = 0;
+      const uint32_t t = millis();
+      if (modemLink().ensureReady() &&
+          (!modemLink().timeSynced() ? (t - lastTimeSyncMs > 5000)
+                                     : (t - lastTimeSyncMs > 3600000UL))) {
+        lastTimeSyncMs = t;
+        modemLink().setCaBundle(kSupabaseTrustAnchors);
+        String timeUrl(config_.projectUrl);
+        while (timeUrl.endsWith("/")) timeUrl.remove(timeUrl.length() - 1);
+        modemLink().setTimeUrl(timeUrl + "/auth/v1/health");
+        if (modemLink().linkUp()) modemLink().syncTime();
+      }
+    }
+#endif
+    trackQuietCoverage();
     const uint32_t nowMs = millis();
     const bool manualUpload = consumeUploadRequest();
     const bool manualHealth = consumeHealthRequest();
@@ -442,7 +473,7 @@ void CloudTelemetry::run() {
         static_cast<int32_t>(nowMs - nextHealthAttemptMs_) >= 0;
     if (manualHealth || automaticHealth) {
       bool healthSuccess = false;
-      if (hasHealth && WiFi.status() == WL_CONNECTED &&
+      if (hasHealth && cloudLinkUp() &&
           config_.networkTimeReady() &&
           static_cast<uint32_t>(time(nullptr)) >=
               CHECKIT_MIN_VALID_UNIX_TIME) {
@@ -463,7 +494,7 @@ void CloudTelemetry::run() {
       bool success =
           passageJournal_.pendingCount() == 0 && pendingSummaryCount_ == 0;
       if (!success &&
-          WiFi.status() == WL_CONNECTED &&
+          cloudLinkUp() &&
           config_.networkTimeReady() &&
           static_cast<uint32_t>(time(nullptr)) >=
               CHECKIT_MIN_VALID_UNIX_TIME) {
@@ -608,6 +639,66 @@ bool CloudTelemetry::stageSummary(
   stats_.pendingSummaries = pendingSummaryCount_;
   portEXIT_CRITICAL(&statsMux_);
   return true;
+}
+
+void CloudTelemetry::trackQuietCoverage() {
+  bool hasHealth = false;
+  bool radarActive = false;
+  portENTER_CRITICAL(&healthMux_);
+  hasHealth = healthAvailable_;
+  radarActive = healthSnapshot_.radarActive;
+  portEXIT_CRITICAL(&healthMux_);
+  if (!hasHealth || !config_.networkTimeReady()) return;
+  const uint32_t now = static_cast<uint32_t>(time(nullptr));
+  if (now < CHECKIT_MIN_VALID_UNIX_TIME) return;
+  const uint32_t bucket = now - (now % CHECKIT_SUMMARY_BUCKET_SECONDS);
+
+  if (coverageBucket_ == 0) {
+    coverageBucket_ = bucket;
+    coverageComplete_ = false;  // boot landed mid-bucket: not fully observed
+  } else if (bucket != coverageBucket_) {
+    if (coverageComplete_ && awaitingZeroBucket_ == 0) {
+      awaitingZeroBucket_ = coverageBucket_;
+    }
+    coverageBucket_ = bucket;
+    coverageComplete_ = true;
+  }
+  if (!radarActive) coverageComplete_ = false;
+
+  // Give late-finalizing tracks from the closed bucket time to land first.
+  constexpr uint32_t kZeroSummaryGraceSeconds = 90;
+  if (awaitingZeroBucket_ != 0 &&
+      now >= awaitingZeroBucket_ + CHECKIT_SUMMARY_BUCKET_SECONDS + kZeroSummaryGraceSeconds) {
+    stageDirtySummaries();
+    stageZeroSummary(awaitingZeroBucket_, DIR_APPROACH);
+    stageZeroSummary(awaitingZeroBucket_, DIR_AWAY);
+    awaitingZeroBucket_ = 0;
+  }
+}
+
+void CloudTelemetry::stageZeroSummary(uint32_t bucketEpoch, Direction direction) {
+  for (size_t i = 0; i < pendingSummaryCount_; ++i) {
+    if (pendingSummaries_[i].bucketEpoch == bucketEpoch &&
+        pendingSummaries_[i].direction == direction) {
+      return;  // real data already staged for this bucket/direction
+    }
+  }
+  const int slot = directionSlot(direction);
+  if (slot >= 0 && summaries_[slot].bucketEpoch == bucketEpoch &&
+      summaries_[slot].eventCount > 0) {
+    return;
+  }
+  if (pendingSummaryCount_ >= CHECKIT_CLOUD_PENDING_SUMMARY_DEPTH) {
+    recordDiscardedSummary();
+    return;
+  }
+  pendingSummaries_[pendingSummaryCount_++] =
+      PreparedSummary{bucketEpoch, direction, 0, 0, 0, 0, 0};
+  portENTER_CRITICAL(&statsMux_);
+  stats_.pendingSummaries = pendingSummaryCount_;
+  portEXIT_CRITICAL(&statsMux_);
+  Serial.printf("[CLOUD] quiet interval %lu %s: staged volume 0\n",
+      static_cast<unsigned long>(bucketEpoch), directionName(direction));
 }
 
 void CloudTelemetry::stageDirtySummaries() {
@@ -855,11 +946,14 @@ void CloudTelemetry::appendSummaryObject(
   appendJsonString(json, directionName(summary.direction));
   json += F(",\"volume\":");
   json += static_cast<unsigned long>(summary.volume);
+  if (summary.eventCount == 0) {
+    // Quiet interval: radar observed the whole bucket and nothing passed.
+    json += F(",\"avg_speed\":null,\"v85_speed\":null,\"max_speed\":null}");
+    return;
+  }
   json += F(",\"avg_speed\":");
-  const float averageSpeed = summary.eventCount == 0
-      ? 0.0f
-      : static_cast<float>(summary.speedSumKmh) /
-          static_cast<float>(summary.eventCount);
+  const float averageSpeed = static_cast<float>(summary.speedSumKmh) /
+      static_cast<float>(summary.eventCount);
   json += String(averageSpeed, 2);
   json += F(",\"v85_speed\":");
   json += static_cast<unsigned int>(summary.v85SpeedKmh);
@@ -915,6 +1009,36 @@ bool CloudTelemetry::postPayload(
       "[CLOUD] starting verified TLS with device UTC=%s\n",
       utcTimestamp);
 
+#if CHECKIT_CELLULAR
+  {
+    String url(config_.projectUrl);
+    while (url.endsWith("/")) url.remove(url.length() - 1);
+    url += F("/rest/v1/");
+    url += tableName;
+    url += F("?on_conflict=");
+    url += conflictColumns;
+    // SIMCom sends USERDATA as one header, so the publishable key travels
+    // as the apikey URL parameter (accepted by the Supabase gateway).
+    url += F("&apikey=");
+    url += config_.publishableKey;
+    String headers(F("Prefer: return=minimal,resolution=merge-duplicates"));
+    modemLink().setCaBundle(kSupabaseTrustAnchors);
+    String response;
+    const int32_t status = modemLink().httpsPost(url, headers, payload, &response);
+    const bool success = status >= 200 && status < 300;
+    recordAttempt(status, success);
+    if (success) {
+      Serial.printf("[CLOUD] upserted %u %s over LTE HTTP %ld\n",
+                    static_cast<unsigned int>(rowCount), rowLabel,
+                    static_cast<long>(status));
+    } else {
+      Serial.printf("[CLOUD] %s LTE upload failed HTTP %ld%s%s\n", rowLabel,
+                    static_cast<long>(status), response.length() ? ": " : "",
+                    response.c_str());
+    }
+    return success;
+  }
+#endif
   WiFiClientSecure client;
   client.setCACert(kSupabaseTrustAnchors);
 

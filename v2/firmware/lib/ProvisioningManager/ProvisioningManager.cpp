@@ -3,6 +3,7 @@
 #include <cJSON.h>
 #include <esp_system.h>
 #include <math.h>
+#include <memory>
 #include <stdlib.h>
 #include <string.h>
 #include <wifi_provisioning/manager.h>
@@ -18,6 +19,7 @@ constexpr char kOperatingModeKey[] = "mode";
 constexpr char kProvisionedKey[] = "provisioned";
 constexpr char kForceSetupKey[] = "force-setup";
 constexpr uint32_t kRestartDelayMs = 1200UL;
+constexpr size_t kConfigPacketBytes = 200;
 constexpr char kConfigEndpoint[] = "checkit-config";
 constexpr uint8_t kProvisioningServiceUuid[16] = {
     0xC1, 0x7A, 0x50, 0x52, 0x4F, 0x56, 0x49, 0x53,
@@ -325,6 +327,7 @@ bool ProvisioningManager::startBle(uint32_t setupPin) {
       static_cast<unsigned long>(setupPin));
   draftSettings_ = settings_;
   draftOperatingMode_ = operatingMode_;
+  configurationTransfer_.reset();
   customConfigReceived_ = false;
   wifiCredentialsReceived_ = false;
   wifiProvisioned_ = false;
@@ -474,15 +477,10 @@ bool ProvisioningManager::requestSetupReset(uint32_t nowMs) {
 }
 
 bool ProvisioningManager::parseConfigPayload(
-    const uint8_t *input,
-    size_t inputLength,
+    const cJSON *root,
     ProvisioningSettings &parsed,
     OperatingMode &parsedOperatingMode) const {
-  cJSON *root = cJSON_ParseWithLength(
-      reinterpret_cast<const char *>(input),
-      inputLength);
-  if (root == nullptr || !cJSON_IsObject(root)) {
-    cJSON_Delete(root);
+  if (!cJSON_IsObject(root)) {
     return false;
   }
 
@@ -563,7 +561,6 @@ bool ProvisioningManager::parseConfigPayload(
     parsed = candidate;
     parsedOperatingMode = candidateMode;
   }
-  cJSON_Delete(root);
   return valid;
 }
 
@@ -604,13 +601,18 @@ void ProvisioningManager::handleArduinoEvent(
           String(reinterpret_cast<const char *>(
               event.event_info.prov_cred_recv.password)));
       wifiCredentialsReceived_ = true;
+      Serial.println("[SETUP] Wi-Fi credentials received");
       break;
     case ARDUINO_EVENT_PROV_CRED_SUCCESS:
       wifiProvisioned_ = true;
+      Serial.println("[SETUP] Wi-Fi joined during Bluetooth provisioning");
       commitIfReady();
       break;
     case ARDUINO_EVENT_PROV_CRED_FAIL:
       wifiProvisioned_ = false;
+      Serial.println(event.event_info.prov_fail_reason == WIFI_PROV_STA_AUTH_ERROR
+          ? "[SETUP] Wi-Fi authentication failed"
+          : "[SETUP] Wi-Fi access point not found");
       break;
     case ARDUINO_EVENT_PROV_END:
       state_.bleActive = false;
@@ -621,14 +623,15 @@ void ProvisioningManager::handleArduinoEvent(
 }
 
 esp_err_t ProvisioningManager::onConfigEndpoint(
-    uint32_t,
+    uint32_t sessionId,
     const uint8_t *input,
     ssize_t inputLength,
     uint8_t **output,
     ssize_t *outputLength,
     void *context) {
   auto *manager = static_cast<ProvisioningManager *>(context);
-  if (manager == nullptr || input == nullptr || inputLength <= 0) {
+  if (manager == nullptr || input == nullptr || inputLength <= 0 ||
+      static_cast<size_t>(inputLength) > ConfigurationTransfer::kCapacity) {
     setResponse(
         "{\"ok\":false,\"error\":\"invalid_request\"}",
         output,
@@ -636,22 +639,80 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
     return ESP_ERR_INVALID_ARG;
   }
 
+  using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
+  const size_t length = static_cast<size_t>(inputLength);
+  Json root(cJSON_ParseWithLength(reinterpret_cast<const char *>(input), length),
+           cJSON_Delete);
+  ConfigurationTransfer &transfer = manager->configurationTransfer_;
+  manager->customConfigReceived_ = false;
+  const cJSON *transferId = jsonItem(root.get(), "transferId");
+  if (transferId != nullptr) {
+    const cJSON *data = jsonItem(root.get(), "data");
+    double index = 0.0;
+    double total = 0.0;
+    if (length > kConfigPacketBytes || !cJSON_IsString(transferId) ||
+        !cJSON_IsString(data) || data->valuestring == nullptr ||
+        !readNumber(root.get(), "index", 0, ConfigurationTransfer::kMaxParts - 1, index) ||
+        !readNumber(root.get(), "total", 1, ConfigurationTransfer::kMaxParts, total) ||
+        floor(index) != index || floor(total) != total) {
+      transfer.reset();
+      Serial.println("[SETUP] Invalid configuration packet");
+      return setResponse("{\"ok\":false,\"error\":\"invalid_packet\"}", output, outputLength)
+          ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+
+    const auto result = transfer.append(
+        sessionId, transferId->valuestring, static_cast<unsigned>(index),
+        static_cast<unsigned>(total), data->valuestring, strlen(data->valuestring), millis());
+    if (result == ConfigurationTransfer::Result::Rejected) {
+      Serial.println("[SETUP] Configuration transfer rejected");
+      return setResponse("{\"ok\":false,\"error\":\"invalid_transfer\"}", output, outputLength)
+          ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+    if (result == ConfigurationTransfer::Result::Receiving) {
+      char response[64];
+      snprintf(response, sizeof(response),
+          "{\"ok\":true,\"state\":\"receiving\",\"nextIndex\":%u}", transfer.nextIndex());
+      return setResponse(response, output, outputLength) ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+    root.reset(cJSON_ParseWithLength(transfer.data(), transfer.size()));
+  }
+  transfer.reset();
+
   ProvisioningSettings parsed{};
   OperatingMode parsedOperatingMode = OperatingMode::RADAR_WARNING;
-  if (!manager->parseConfigPayload(
-          input,
-          static_cast<size_t>(inputLength),
-          parsed,
-          parsedOperatingMode)) {
-    setResponse(
+  if (!manager->parseConfigPayload(root.get(), parsed, parsedOperatingMode)) {
+    Serial.println("[SETUP] Configuration payload rejected");
+    return setResponse(
         "{\"ok\":false,\"error\":\"invalid_config\"}",
         output,
-        outputLength);
-    return ESP_ERR_INVALID_ARG;
+        outputLength) ? ESP_OK : ESP_ERR_NO_MEM;
   }
+
+  // ESP-IDF keeps a failed Wi-Fi attempt available for the phone to read.
+  // Clear it when the phone starts a new authenticated setup attempt.
+  wifi_prov_sta_state_t wifiState;
+  if (!manager->state_.provisioned && manager->wifiCredentialsReceived_ &&
+      !manager->wifiProvisioned_ &&
+      wifi_prov_mgr_get_wifi_state(&wifiState) == ESP_OK &&
+      wifiState == WIFI_PROV_STA_DISCONNECTED) {
+    const esp_err_t error = wifi_prov_mgr_reset_sm_state_on_failure();
+    if (error != ESP_OK) {
+      Serial.printf("[SETUP] Could not reset failed Wi-Fi attempt: %s\n", esp_err_to_name(error));
+      return setResponse(
+          "{\"ok\":false,\"error\":\"wifi_retry_reset_failed\"}", output, outputLength)
+          ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+    manager->wifiCredentialsReceived_ = false;
+    memset(parsed.wifiSsid, 0, sizeof(parsed.wifiSsid));
+    memset(parsed.wifiPassword, 0, sizeof(parsed.wifiPassword));
+    Serial.println("[SETUP] Cleared failed Wi-Fi attempt; ready for new credentials");
+  }
+
   manager->draftSettings_ = parsed;
   manager->draftOperatingMode_ = parsedOperatingMode;
   manager->customConfigReceived_ = true;
+  Serial.println("[SETUP] Configuration accepted");
   const bool committed = manager->commitIfReady();
   const char *response = committed
       ? "{\"ok\":true,\"state\":\"saved\"}"
@@ -664,6 +725,7 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
 
 void ProvisioningManager::stopBle() {
   state_.bleActive = false;
+  configurationTransfer_.reset();
   if (endpointRegistered_) {
     wifi_prov_mgr_endpoint_unregister(kConfigEndpoint);
     endpointRegistered_ = false;

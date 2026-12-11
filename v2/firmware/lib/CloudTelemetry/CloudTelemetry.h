@@ -121,6 +121,8 @@ class CloudTelemetry {
       Direction direction,
       uint32_t bucketEpoch);
   void stageDirtySummaries();
+  void trackQuietCoverage();
+  void stageZeroSummary(uint32_t bucketEpoch, Direction direction);
   bool stageSummary(const DirectionSummary &summary);
   bool uploadPendingSummaries();
   bool uploadPendingPassages();
@@ -171,6 +173,11 @@ class CloudTelemetry {
   DirectionSummary summaries_[2];
   PreparedSummary pendingSummaries_[CHECKIT_CLOUD_PENDING_SUMMARY_DEPTH];
   size_t pendingSummaryCount_;
+  // Quiet-interval coverage: a bucket with the radar active throughout and no
+  // accepted passages uploads volume 0 rows ("observed, nothing passed").
+  uint32_t coverageBucket_ = 0;
+  bool coverageComplete_ = false;
+  uint32_t awaitingZeroBucket_ = 0;
   CloudHealthSnapshot healthSnapshot_;
   bool healthAvailable_;
   uint32_t nextHealthAttemptMs_;

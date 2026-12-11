@@ -4,6 +4,9 @@
 #include <esp_arduino_version.h>
 #include <esp_now.h>
 #include <esp_sntp.h>
+#if CHECKIT_CELLULAR
+#include <ModemLink.h>
+#endif
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <math.h>
@@ -36,6 +39,13 @@
 #define CHECKIT_SUPABASE_PUBLISHABLE_KEY ""
 #define CHECKIT_SENSOR_ID ""
 #endif
+#if CHECKIT_CELLULAR && CHECKIT_CELL_SELF_SETUP
+// Cellular self-setup images are shared with other people: no Wi-Fi details.
+#undef CHECKIT_WIFI_SSID
+#undef CHECKIT_WIFI_PASSWORD
+#define CHECKIT_WIFI_SSID ""
+#define CHECKIT_WIFI_PASSWORD ""
+#endif
 
 #ifndef CHECKIT_BLE_SETUP_PIN
 #error "Copy include/CheckItSecrets.example.h to include/CheckItSecrets.h and set CHECKIT_BLE_SETUP_PIN before building radar firmware."
@@ -51,6 +61,12 @@
 #endif
 #ifndef CHECKIT_REFERENCE_TEST_RUN_ID
 #define CHECKIT_REFERENCE_TEST_RUN_ID ""
+#endif
+
+#if CONFIG_IDF_TARGET_ESP32
+// Classic ESP32: Arduino releases Bluetooth controller memory at boot unless
+// the sketch reports Bluetooth use. Espressif BLE provisioning needs it.
+extern "C" bool btInUse() { return true; }
 #endif
 
 using namespace CheckIt;
@@ -207,6 +223,27 @@ void updateSpeedDisplay(uint32_t nowMs) {
   else speedDisplay.showNumber(value, false);
 }
 
+// Serial 'T': one round of display test numbers, then blank.
+static const int kDisplayTestValues[] = {88, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 10, 25, 47, 99};
+static int displayTestIdx = -1;
+static uint32_t displayTestStepMs = 0;
+bool runDisplayTest(uint32_t nowMs) {
+  if (displayTestIdx < 0) return false;
+  const int count = sizeof(kDisplayTestValues) / sizeof(kDisplayTestValues[0]);
+  if (nowMs - displayTestStepMs < 1500 && displayTestStepMs != 0) return true;
+  displayTestStepMs = nowMs;
+  if (displayTestIdx >= count) {
+    speedDisplay.clear();
+    Serial.println("[DISPLAY TEST] done; display blank");
+    displayTestIdx = -1;
+    return false;
+  }
+  speedDisplay.showNumber(kDisplayTestValues[displayTestIdx], false);
+  Serial.printf("[DISPLAY TEST] showing %d\n", kDisplayTestValues[displayTestIdx]);
+  ++displayTestIdx;
+  return true;
+}
+
 void startSpeedFlash(uint8_t speedKmh, uint32_t nowMs) {
   if (!speedDisplayState.start(speedKmh, nowMs)) return;
   speedDisplay.showNumber(speedDisplayState.speedMph(), false);
@@ -291,12 +328,18 @@ ProvisioningSettings makeCompiledProvisioningDefaults() {
   ProvisioningSettings defaults{};
   snprintf(defaults.deviceName, sizeof(defaults.deviceName), "%s", CHECKIT_DEVICE_NAME);
   snprintf(defaults.sensorId, sizeof(defaults.sensorId), "%s", CHECKIT_SENSOR_ID);
+#if CHECKIT_CELLULAR && CHECKIT_CELL_SELF_SETUP
+  // Cellular units never use Wi-Fi; keep office Wi-Fi details out of the image.
+  snprintf(defaults.wifiSsid, sizeof(defaults.wifiSsid), "%s", "cellular-lte");
+  defaults.wifiPassword[0] = '\0';
+#else
   snprintf(defaults.wifiSsid, sizeof(defaults.wifiSsid), "%s", CHECKIT_WIFI_SSID);
   snprintf(
       defaults.wifiPassword,
       sizeof(defaults.wifiPassword),
       "%s",
       CHECKIT_WIFI_PASSWORD);
+#endif
   snprintf(
       defaults.supabaseUrl,
       sizeof(defaults.supabaseUrl),
@@ -357,6 +400,9 @@ void applyProvisionedSettings() {
 }
 
 bool isNetworkTimeSynchronized() {
+#if CHECKIT_CELLULAR
+  return CheckIt::modemLink().timeSynced();
+#endif
   return networkTimeSynchronized;
 }
 
@@ -521,6 +567,10 @@ void trackInternetWiFiDisconnection(uint32_t nowMs) {
 }
 
 bool connectInternetWiFi() {
+#if CHECKIT_CELLULAR
+  Serial.println("[CLOUD] cellular build: uploads use LTE, Wi-Fi not used");
+  return false;
+#endif
 #if !CHECKIT_ENABLE_CLOUD_UPLOAD
   Serial.println("[CLOUD] Wi-Fi upload disabled at compile time");
   return false;
@@ -591,6 +641,10 @@ bool connectInternetWiFi() {
 }
 
 void maintainInternetWiFi(uint32_t nowMs) {
+#if CHECKIT_CELLULAR
+  (void)nowMs;
+  return;
+#endif
 #if CHECKIT_ENABLE_CLOUD_UPLOAD
   if (!provisioningManager.provisioned() ||
       !hasConfiguredValue(internetWifiSsid())) {
@@ -688,6 +742,12 @@ void maintainInternetWiFi(uint32_t nowMs) {
 
 bool setupEspNow() {
   espNowReady = false;
+  // Espressif BLE provisioning owns the station interface until it commits
+  // Wi-Fi credentials and restarts the node.
+  if (provisioningManager.bleActive()) {
+    Serial.println("[SETUP] BLE provisioning controls Wi-Fi until restart");
+    return true;
+  }
   sntp_set_time_sync_notification_cb(onNetworkTimeSynchronized);
   WiFi.onEvent(onInternetWiFiEvent);
 #if CHECKIT_ENABLE_RADAR_WEB
@@ -1974,8 +2034,43 @@ void sendHeartbeat(uint32_t nowMs) {
 
 }  // namespace
 
+#if CONFIG_IDF_TARGET_ESP32
+#include <FFat.h>
+#include <Preferences.h>
+// Classic ESP32 (no PSRAM): BLE provisioning leaves too little heap to format
+// or mount FFat later in setup(). Mount it first, following the journal's rule
+// of formatting only a partition this firmware has never initialized.
+static void earlyMountPassageStorage() {
+  // 4 open files (journal uses .bin/.tmp/.bak) instead of the default 10:
+  // each slot reserves a 4 KB sector buffer on a heap with no PSRAM.
+  if (FFat.begin(false, "/ffat", 4, "ffat")) {
+    Serial.println("[STORAGE] early FFat mount ok");
+    return;
+  }
+  Preferences prefs;
+  bool initialized = false;
+  if (prefs.begin("checkit-data", true)) {
+    initialized = prefs.getBool("ffat-init", false);
+    prefs.end();
+  }
+  if (initialized) {
+    Serial.println("[STORAGE] early FFat mount failed; not formatting existing data");
+    return;
+  }
+  Serial.println("[STORAGE] formatting new passage data partition before BLE");
+  FFat.end();
+  const bool ok = FFat.format() && FFat.begin(false, "/ffat", 4, "ffat");
+  Serial.println(ok ? "[STORAGE] early FFat format+mount ok" : "[STORAGE] early FFat format failed");
+}
+#endif
+
 void setup() {
   Serial.begin(SERIAL_BAUD);
+  Serial.printf("[HEAP] setup-start free=%u largest=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+#if CONFIG_IDF_TARGET_ESP32
+  earlyMountPassageStorage();
+#endif
+  Serial.printf("[HEAP] after-ffat free=%u largest=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   // Do not drive GPIO35-37: these are the H606 octal-PSRAM bus.
   speedDisplay.begin();
   // A display logic rail may rise after the ESP32. Keep blanking during the
@@ -1989,7 +2084,29 @@ void setup() {
   Serial.println("[BOOT] speed display blank; radar-driven alerts only");
   const ProvisioningSettings compiledDefaults =
       makeCompiledProvisioningDefaults();
+#if CHECKIT_CELLULAR && CHECKIT_CELL_SELF_SETUP
+  provisioningManager.begin(compiledDefaults, CHECKIT_BLE_SETUP_PIN, false);
+  if (!provisioningManager.provisioned()) {
+    ProvisioningSettings cell = compiledDefaults;
+    snprintf(cell.deviceName, sizeof(cell.deviceName), "%s", CHECKIT_CELL_DEVICE_NAME);
+    snprintf(cell.sensorId, sizeof(cell.sensorId), "%s", CHECKIT_CELL_SENSOR_ID);
+    snprintf(cell.wifiSsid, sizeof(cell.wifiSsid), "%s", "cellular-lte");
+    cell.wifiPassword[0] = '\0';
+    cell.speedLimitKmh = CHECKIT_CELL_SPEED_LIMIT_KMH;
+    cell.dangerSpeedKmh = CHECKIT_CELL_DANGER_SPEED_KMH;
+    cell.emergencySpeedKmh = CHECKIT_CELL_EMERGENCY_SPEED_KMH;
+    cell.latitude = CHECKIT_CELL_LATITUDE;
+    cell.longitude = CHECKIT_CELL_LONGITUDE;
+    const bool ok = provisioningManager.commitSettings(cell);
+    Serial.printf("[SETUP] cellular self-setup sensor=%s mode=radar_warning -> %s; restarting\n",
+                  CHECKIT_CELL_SENSOR_ID, ok ? "saved" : "FAILED");
+    delay(1500);
+    ESP.restart();
+  }
+#else
   provisioningManager.begin(compiledDefaults, CHECKIT_BLE_SETUP_PIN);
+#endif
+  Serial.printf("[HEAP] after-ble free=%u largest=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   applyProvisionedSettings();
   Serial.printf("[SPEED POLICY] mode=%s; app limit=%u km/h (%.1f mph); "
       "display=mph; stable=3 frames/200 ms; Wi-Fi='%s'\n",
@@ -2095,6 +2212,7 @@ void setup() {
       CHECKIT_RADAR_UART_RX_PIN,
       CHECKIT_RADAR_UART_TX_PIN);
   Serial.println("[BOOT] LD2451 UART ready");
+  Serial.printf("[HEAP] after-radar-uart free=%u largest=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
 #if CHECKIT_ENABLE_REFERENCE_RADAR
   Serial.println("[BOOT] starting reference UART0 RX=10 TX=12");
   Serial.flush();
@@ -2114,9 +2232,24 @@ void setup() {
   Serial.println("[BOOT] starting Wi-Fi / ESP-NOW");
   Serial.flush();
   setupEspNow();
+  Serial.printf("[HEAP] after-wifi free=%u largest=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   Serial.println("[BOOT] starting radar dashboard");
-  setupRadarWeb();
-  cloudTelemetry.begin();
+#if CONFIG_IDF_TARGET_ESP32
+  // Classic ESP32 has no PSRAM: during BLE setup there is not enough heap for
+  // the dashboard and uploader as well. The node restarts after setup commits,
+  // so both start normally on the next boot.
+  if (provisioningManager.bleActive()) {
+    FFat.end();  // journal is unused until setup commits and the node restarts
+    Serial.printf(
+        "[SETUP] setup mode: dashboard/uploader deferred until after setup; heap free=%u largest=%u\n",
+        static_cast<unsigned>(ESP.getFreeHeap()),
+        static_cast<unsigned>(ESP.getMaxAllocHeap()));
+  } else
+#endif
+  {
+    setupRadarWeb();
+    cloudTelemetry.begin();
+  }
 #if CHECKIT_ENABLE_REFERENCE_RADAR
   referenceTelemetry.begin();
   configureReferenceRadar();
@@ -2124,6 +2257,7 @@ void setup() {
   Serial.println("[LD2451 BASELINE] 115200 8N1 RX=16 TX=17; passive listening, no startup settings writes or baud scan");
 
   Serial.println("[SYSTEM] firmware running; radar health requires valid reports");
+  Serial.printf("[HEAP] after boot free=%u largest=%u min=%u\n", static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()), static_cast<unsigned>(ESP.getMinFreeHeap()));
   Serial.println("[SPEED DISPLAY] no startup/manual flashes; sign responds only to radar");
   Serial.println("[RADAR CHECK] type r to capture 15 seconds of measurement bytes");
   Serial.println("[RADAR RESET] uppercase X restores sensor factory settings and reboots it; no custom settings reapplied");
@@ -2152,6 +2286,7 @@ void loop() {
     if (command == 'd' || command == 'D')
       Serial.println("[SPEED DISPLAY] startup/manual tests disabled; sign responds only to radar");
     if (command == 'r' || command == 'R') startRadarCapture(nowMs, false);
+    if (command == 'T') { displayTestIdx = 0; displayTestStepMs = 0; Serial.println("[DISPLAY TEST] starting"); }
     if (command == 'X') {
       recoverRadarSettings();
       // Recovery includes bounded UART waits. Get a fresh millis value on the
@@ -2159,7 +2294,7 @@ void loop() {
       return;
     }
   }
-  updateSpeedDisplay(nowMs);
+  if (!runDisplayTest(nowMs)) updateSpeedDisplay(nowMs);
   readRadar(nowMs);
   finishRadarCapture(nowMs);
   // Report even when zero bytes arrive; target logs alone cannot diagnose that.

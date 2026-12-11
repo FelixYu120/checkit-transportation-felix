@@ -98,9 +98,13 @@
 // vehicles. Walking-speed returns are excluded before tracking and storage.
 #define CHECKIT_TELEMETRY_MIN_DISTANCE_M 1U
 #define CHECKIT_TELEMETRY_MAX_DISTANCE_M 100U
+#ifndef CHECKIT_TELEMETRY_MIN_SNR
 #define CHECKIT_TELEMETRY_MIN_SNR 4U
+#endif
 #define CHECKIT_TELEMETRY_MAX_ABS_ANGLE_DEG 60U
+#ifndef CHECKIT_TELEMETRY_MIN_SPEED_KMH
 #define CHECKIT_TELEMETRY_MIN_SPEED_KMH 7U
+#endif
 
 // ---------------------------------------------------------------------------
 // Anonymous multi-frame tracking and conservative traffic classification
@@ -123,12 +127,20 @@
 
 // Official counts require a sustained, spatially moving path. Borderline and
 // rejected paths are still uploaded with their quality status for calibration.
+#ifndef CHECKIT_TRACKER_MIN_HITS
 #define CHECKIT_TRACKER_MIN_HITS 4U
+#endif
+#ifndef CHECKIT_TRACKER_MIN_DURATION_MS
 #define CHECKIT_TRACKER_MIN_DURATION_MS 600UL
+#endif
+#ifndef CHECKIT_TRACKER_MIN_TRAVEL_M
 #define CHECKIT_TRACKER_MIN_TRAVEL_M 2U
+#endif
 #define CHECKIT_TRACKER_MIN_ASSOCIATION_CONFIDENCE 70U
 #define CHECKIT_TRACKER_MIN_DIRECTION_CONSISTENCY 70U
+#ifndef CHECKIT_TRACKER_ACCEPTED_QUALITY_SCORE
 #define CHECKIT_TRACKER_ACCEPTED_QUALITY_SCORE 75U
+#endif
 #define CHECKIT_TRACKER_REVIEW_QUALITY_SCORE 50U
 
 // This first classifier is a transparent calibration baseline, not a trained
@@ -170,8 +182,12 @@
 // ---------------------------------------------------------------------------
 
 #define CHECKIT_RADAR_UART_BAUD 115200
+#ifndef CHECKIT_RADAR_UART_RX_PIN
 #define CHECKIT_RADAR_UART_RX_PIN 16
+#endif
+#ifndef CHECKIT_RADAR_UART_TX_PIN
 #define CHECKIT_RADAR_UART_TX_PIN 17
+#endif
 
 // Listen only on boot; factory reset is an explicit USB command.
 // Optional periodic hex samples supplement the bounded capture.
@@ -280,9 +296,15 @@
 // H606 T-SIM7080G S3: GPIO35-37 belong to octal PSRAM.
 // Use otherwise-unused camera pins below; no camera may be attached.
 // Two daisy-chained Lonely Binary 4-inch digits.
+#ifndef CHECKIT_SPEED_DISPLAY_DATA_PIN
 #define CHECKIT_SPEED_DISPLAY_DATA_PIN 21
+#endif
+#ifndef CHECKIT_SPEED_DISPLAY_LATCH_PIN
 #define CHECKIT_SPEED_DISPLAY_LATCH_PIN 47
+#endif
+#ifndef CHECKIT_SPEED_DISPLAY_CLOCK_PIN
 #define CHECKIT_SPEED_DISPLAY_CLOCK_PIN 48
+#endif
 #ifndef CHECKIT_SPEED_DISPLAY_REVERSE_DIGIT_ORDER
 #define CHECKIT_SPEED_DISPLAY_REVERSE_DIGIT_ORDER 0
 #endif

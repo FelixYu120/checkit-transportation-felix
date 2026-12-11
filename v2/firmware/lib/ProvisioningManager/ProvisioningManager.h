@@ -7,7 +7,10 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include "ConfigurationTransfer.h"
 #include "OperatingMode.h"
+
+struct cJSON;
 
 namespace CheckIt {
 
@@ -75,8 +78,7 @@ class ProvisioningManager {
   bool startBle(uint32_t setupPin);
   void stopBle();
   bool parseConfigPayload(
-      const uint8_t *input,
-      size_t inputLength,
+      const cJSON *root,
       ProvisioningSettings &parsed,
       OperatingMode &parsedOperatingMode) const;
   bool commitIfReady();
@@ -103,6 +105,7 @@ class ProvisioningManager {
   static bool constantTimeEqual(const char *left, const char *right);
 
   Preferences preferences_;
+  ConfigurationTransfer configurationTransfer_;
   ProvisioningSettings settings_;
   ProvisioningSettings draftSettings_;
   OperatingMode operatingMode_;
