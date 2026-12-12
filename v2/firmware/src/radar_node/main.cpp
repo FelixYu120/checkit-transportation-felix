@@ -39,8 +39,9 @@
 #define CHECKIT_SUPABASE_PUBLISHABLE_KEY ""
 #define CHECKIT_SENSOR_ID ""
 #endif
-#if CHECKIT_CELLULAR
-// Cellular images are shared with field teams: no office Wi-Fi details inside.
+#if !defined(CHECKIT_EMBED_WIFI_DEFAULTS)
+// Images are shared with field teams: no office Wi-Fi details inside. The
+// Field Teams app always supplies the network during setup.
 #undef CHECKIT_WIFI_SSID
 #undef CHECKIT_WIFI_PASSWORD
 #define CHECKIT_WIFI_SSID ""
