@@ -6,6 +6,7 @@
 #include <memory>
 #include <stdlib.h>
 #include <string.h>
+#include <esp_wifi.h>
 #include <wifi_provisioning/manager.h>
 #include <wifi_provisioning/scheme_ble.h>
 
@@ -21,6 +22,8 @@ constexpr char kForceSetupKey[] = "force-setup";
 constexpr uint32_t kRestartDelayMs = 1200UL;
 constexpr size_t kConfigPacketBytes = 200;
 constexpr char kConfigEndpoint[] = "checkit-config";
+constexpr char kWifiVerifyEndpoint[] = "checkit-wifi";
+constexpr uint32_t kWifiVerifyTimeoutMs = 20000;
 constexpr uint8_t kProvisioningServiceUuid[16] = {
     0xC1, 0x7A, 0x50, 0x52, 0x4F, 0x56, 0x49, 0x53,
     0x49, 0x4F, 0x4E, 0x01, 0x00, 0x00, 0x00, 0x01};
@@ -357,6 +360,7 @@ bool ProvisioningManager::startBle(uint32_t setupPin) {
   if (wifi_prov_scheme_ble_set_service_uuid(serviceUuid) != ESP_OK ||
       wifi_prov_mgr_disable_auto_stop(1000) != ESP_OK ||
       wifi_prov_mgr_endpoint_create(kConfigEndpoint) != ESP_OK ||
+      wifi_prov_mgr_endpoint_create(kWifiVerifyEndpoint) != ESP_OK ||
       wifi_prov_mgr_start_provisioning(
           WIFI_PROV_SECURITY_1,
           setupPop_,
@@ -365,12 +369,18 @@ bool ProvisioningManager::startBle(uint32_t setupPin) {
       wifi_prov_mgr_endpoint_register(
           kConfigEndpoint,
           onConfigEndpoint,
+          this) != ESP_OK ||
+      wifi_prov_mgr_endpoint_register(
+          kWifiVerifyEndpoint,
+          onWifiVerifyEndpoint,
           this) != ESP_OK) {
     Serial.println("[SETUP] secure BLE provisioning startup failed");
     stopBle();
     return false;
   }
   endpointRegistered_ = true;
+  wifiVerifyEndpointRegistered_ = true;
+  wifiVerifyStatus_ = 0;
 
   state_.bleActive = true;
   Serial.printf(
@@ -614,6 +624,32 @@ void ProvisioningManager::handleArduinoEvent(
           ? "[SETUP] Wi-Fi authentication failed"
           : "[SETUP] Wi-Fi access point not found");
       break;
+    case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+      if (wifiVerifyStatus_ == 1) {
+        Serial.println("[SETUP] Wi-Fi check: joined and got an address");
+        finishWifiVerify(3);
+      }
+      break;
+    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+      if (wifiVerifyStatus_ == 1) {
+        const uint8_t reason = event.event_info.wifi_sta_disconnected.reason;
+        Serial.printf("[SETUP] Wi-Fi check: disconnected reason=%u\n", reason);
+        if (reason == WIFI_REASON_NO_AP_FOUND) {
+          finishWifiVerify(5);
+        } else if (reason == WIFI_REASON_AUTH_FAIL ||
+                   reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+                   reason == WIFI_REASON_HANDSHAKE_TIMEOUT ||
+                   reason == WIFI_REASON_AUTH_EXPIRE ||
+                   reason == WIFI_REASON_MIC_FAILURE) {
+          finishWifiVerify(4);
+        } else if (wifiVerifyRetries_ < 3) {
+          wifiVerifyRetries_ = wifiVerifyRetries_ + 1;
+          esp_wifi_connect();
+        } else {
+          finishWifiVerify(7);
+        }
+      }
+      break;
     case ARDUINO_EVENT_PROV_END:
       state_.bleActive = false;
       break;
@@ -723,12 +759,98 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
   return ESP_OK;
 }
 
+void ProvisioningManager::finishWifiVerify(uint8_t status) {
+  wifiVerifyStatus_ = status;
+  // A check never keeps the connection: setup joins again when it applies
+  // the credentials through Espressif provisioning.
+  esp_wifi_disconnect();
+  static const char *const kNames[] = {"", "", "", "connected", "wrong password",
+                                       "network not found", "timed out", "failed"};
+  Serial.printf("[SETUP] Wi-Fi check result: %s\n", status < 8 ? kNames[status] : "?");
+}
+
+esp_err_t ProvisioningManager::onWifiVerifyEndpoint(
+    uint32_t sessionId,
+    const uint8_t *input,
+    ssize_t inputLength,
+    uint8_t **output,
+    ssize_t *outputLength,
+    void *context) {
+  (void)sessionId;
+  auto *manager = static_cast<ProvisioningManager *>(context);
+  if (manager == nullptr || input == nullptr || inputLength < 6 ||
+      input[0] != 1 || output == nullptr || outputLength == nullptr) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  const uint8_t op = input[1];
+  const uint32_t id = static_cast<uint32_t>(input[2]) |
+      (static_cast<uint32_t>(input[3]) << 8) |
+      (static_cast<uint32_t>(input[4]) << 16) |
+      (static_cast<uint32_t>(input[5]) << 24);
+  uint8_t status = 7;
+
+  if (op == 1) {
+    const size_t ssidLength = inputLength >= 8 ? input[6] : 0;
+    const size_t passwordLength = inputLength >= 8 ? input[7] : 0;
+    if (manager->state_.provisioned || inputLength < 8 || ssidLength == 0 ||
+        ssidLength > 32 || passwordLength > 64 ||
+        static_cast<size_t>(inputLength) != 8 + ssidLength + passwordLength) {
+      status = 4;
+    } else {
+      wifi_config_t config{};
+      memcpy(config.sta.ssid, input + 8, ssidLength);
+      memcpy(config.sta.password, input + 8 + ssidLength, passwordLength);
+      config.sta.threshold.authmode =
+          passwordLength == 0 ? WIFI_AUTH_OPEN : WIFI_AUTH_WEP;
+      manager->wifiVerifyId_ = id;
+      manager->wifiVerifyRetries_ = 0;
+      manager->wifiVerifyStartMs_ = millis();
+      manager->wifiVerifyStatus_ = 1;
+      esp_wifi_disconnect();
+      if (esp_wifi_set_config(WIFI_IF_STA, &config) != ESP_OK ||
+          esp_wifi_connect() != ESP_OK) {
+        manager->finishWifiVerify(7);
+      } else {
+        Serial.printf("[SETUP] Wi-Fi check started for '%.*s'\n",
+                      static_cast<int>(ssidLength), input + 8);
+      }
+      status = manager->wifiVerifyStatus_;
+    }
+  } else if (op == 2 && id == manager->wifiVerifyId_) {
+    if (manager->wifiVerifyStatus_ == 1 &&
+        millis() - manager->wifiVerifyStartMs_ > kWifiVerifyTimeoutMs) {
+      manager->finishWifiVerify(6);
+    }
+    status = manager->wifiVerifyStatus_ == 0 ? 7 : manager->wifiVerifyStatus_;
+  } else if (op == 3 && id == manager->wifiVerifyId_) {
+    if (manager->wifiVerifyStatus_ == 1) manager->finishWifiVerify(7);
+    manager->wifiVerifyStatus_ = 0;
+    status = 7;
+  }
+
+  uint8_t *reply = static_cast<uint8_t *>(malloc(6));
+  if (reply == nullptr) return ESP_ERR_NO_MEM;
+  reply[0] = 1;
+  reply[1] = status;
+  reply[2] = static_cast<uint8_t>(id);
+  reply[3] = static_cast<uint8_t>(id >> 8);
+  reply[4] = static_cast<uint8_t>(id >> 16);
+  reply[5] = static_cast<uint8_t>(id >> 24);
+  *output = reply;
+  *outputLength = 6;
+  return ESP_OK;
+}
+
 void ProvisioningManager::stopBle() {
   state_.bleActive = false;
   configurationTransfer_.reset();
   if (endpointRegistered_) {
     wifi_prov_mgr_endpoint_unregister(kConfigEndpoint);
     endpointRegistered_ = false;
+  }
+  if (wifiVerifyEndpointRegistered_) {
+    wifi_prov_mgr_endpoint_unregister(kWifiVerifyEndpoint);
+    wifiVerifyEndpointRegistered_ = false;
   }
   if (managerInitialized_) {
     wifi_prov_mgr_stop_provisioning();
