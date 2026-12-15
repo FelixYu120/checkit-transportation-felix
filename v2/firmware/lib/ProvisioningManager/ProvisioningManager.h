@@ -9,6 +9,7 @@
 
 #include "ConfigurationTransfer.h"
 #include "OperatingMode.h"
+#include "WifiCredentialCheck.h"
 
 struct cJSON;
 
@@ -84,19 +85,10 @@ class ProvisioningManager {
   bool commitIfReady();
   void handleArduinoEvent(const arduino_event_t &event);
   static void onArduinoEvent(arduino_event_t *event);
-  // "checkit-wifi": temporary Wi-Fi join check used by Field Teams before
-  // setup. Wire format (little-endian id): request [1, op, id x4, ...],
-  // reply [1, status, id x4]. op 1 = start(ssidLen, pwLen, ssid, pw),
-  // 2 = poll, 3 = cancel. Status 1/2 pending, 3 connected, 4 credentials,
-  // 5 network not found, 6 timeout, 7 failed. Nothing is saved.
-  static esp_err_t onWifiVerifyEndpoint(
-      uint32_t sessionId,
-      const uint8_t *input,
-      ssize_t inputLength,
-      uint8_t **output,
-      ssize_t *outputLength,
-      void *context);
-  void finishWifiVerify(uint8_t status);
+  void updateWifiCheck(uint32_t nowMs);
+  static esp_err_t onWifiCheckEndpoint(uint32_t sessionId,
+      const uint8_t *input, ssize_t inputLength, uint8_t **output,
+      ssize_t *outputLength, void *context);
   static esp_err_t onConfigEndpoint(
       uint32_t sessionId,
       const uint8_t *input,
@@ -128,15 +120,15 @@ class ProvisioningManager {
   uint32_t restartAtMs_;
   bool managerInitialized_;
   bool endpointRegistered_;
-  bool wifiVerifyEndpointRegistered_ = false;
-  volatile uint8_t wifiVerifyStatus_ = 0;  // 0 idle, 1 pending, 3..7 final
-  volatile uint32_t wifiVerifyId_ = 0;
-  volatile uint32_t wifiVerifyStartMs_ = 0;
-  volatile uint8_t wifiVerifyRetries_ = 0;
   bool customConfigReceived_;
   bool wifiCredentialsReceived_;
   bool wifiProvisioned_;
   char setupPop_[7];
+  WifiCredentialCheck wifiCheck_;
+  portMUX_TYPE wifiCheckMux_ = portMUX_INITIALIZER_UNLOCKED;
+  bool wifiCheckEndpointRegistered_ = false;
+  bool wifiCheckDisconnectRequested_ = false;
+  bool wifiProvisioningNeedsReset_ = false;
 };
 
 }  // namespace CheckIt

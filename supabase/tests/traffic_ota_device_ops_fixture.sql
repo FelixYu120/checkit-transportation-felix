@@ -1,0 +1,66 @@
+\set ON_ERROR_STOP on
+begin;
+create role anon nologin;create role authenticated nologin;create role service_role nologin;
+create schema auth;create schema checkit_private;create schema storage;
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('ota.test_user',true),'')::uuid$$;
+grant usage on schema auth to authenticated,service_role;
+create table public.profile(id uuid primary key,role text);
+create table public.sensors(sensor_id varchar primary key,institute_id varchar,area_name text,status varchar default 'active');
+insert into public.profile values('00000000-0000-0000-0000-000000000001','checkit_admin'),('00000000-0000-0000-0000-000000000002','admin'),('00000000-0000-0000-0000-000000000003','viewer');
+insert into public.sensors values('test','real','a','active'),('other','real','a','active'),('hidden','review','r','active');
+create function public.portal_account_ready() returns boolean language sql stable as $$ select current_setting('ota.test_ready',true)='true' $$;
+create function public.team_has_permission(text) returns boolean language sql stable as $$ select current_setting('ota.test_permission',true)='true' $$;
+create function public.checkit_review_institute_visible(text) returns boolean language sql stable as $$ select $1<>'review' $$;
+create function checkit_private.team_sensor_row_visible(text,text,text) returns boolean language sql stable as $$ select $2<>'review' $$;
+create table storage.buckets(id text primary key,public boolean);
+create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text,metadata jsonb);
+alter table storage.objects enable row level security;
+create policy legacy_storage_access on storage.objects for all to anon,authenticated using(true) with check(true);
+grant usage on schema storage to anon,authenticated;
+grant select,insert,update,delete on storage.objects to anon,authenticated;
+insert into storage.buckets values('traffic-firmware',false);
+insert into storage.objects(bucket_id,name,metadata) values
+ ('traffic-firmware','traffic/radar/radar_node_sim7080g/3.2.0/firmware.bin','{"size":1500}'),
+ ('traffic-firmware','traffic/radar/radar_node_sim7080g/3.2.1/firmware.bin','{"size":1500}');
+alter table public.sensors add column sensor_name text, add column corridor_name text;
+create table public.sensor_health(sensor_id varchar primary key,last_seen_at timestamptz,firmware_version text);
+insert into public.sensor_health values('test',now(),'3.1.5-led-pulse');
+-- MIGRATIONS
+create function pg_temp.ok(value boolean,message text) returns void language plpgsql as $$ begin if value is distinct from true then raise exception '%',message;end if;end $$;
+create function pg_temp.denied(statement text,code text default '42501') returns void language plpgsql as $$ begin begin execute statement;exception when others then if sqlstate=code then return;end if;raise;end;raise exception 'Unexpected success: %',statement;end $$;
+select set_config('ota.test_ready','true',true),set_config('ota.test_permission','true',true),set_config('ota.test_user','00000000-0000-0000-0000-000000000002',true);
+set role authenticated;
+select pg_temp.denied('select public.traffic_ota_inventory()');
+select pg_temp.ok((select count(*)=0 from storage.objects where bucket_id='traffic-firmware'),'Institution admin cannot read private firmware');
+select pg_temp.denied($q$insert into storage.objects(bucket_id,name,metadata) values('traffic-firmware','traffic/radar/radar_node/9.0.0/firmware.bin','{"size":200}')$q$);
+select set_config('ota.test_user','00000000-0000-0000-0000-000000000001',true);
+select set_config('ota.test_ready','false',true);
+select pg_temp.denied('select public.traffic_ota_inventory()');
+select pg_temp.denied($q$insert into storage.objects(bucket_id,name,metadata) values('traffic-firmware','traffic/radar/radar_node/9.0.0/firmware.bin','{"size":200}')$q$);
+select set_config('ota.test_ready','true',true),set_config('ota.test_permission','false',true);
+select pg_temp.denied('select public.traffic_ota_inventory()');
+select set_config('ota.test_permission','true',true);
+select pg_temp.ok(jsonb_array_length(public.traffic_ota_inventory()->'sensors')=2,'Inventory excludes sensors outside the authorized scope');
+select pg_temp.ok(jsonb_array_length(public.traffic_ota_inventory()->'releases')=0,'Empty release list is valid');
+select public.traffic_ota_open_enrollment('test','radar_node_sim7080g');
+select pg_temp.ok(public.traffic_ota_inventory()::text not like '%key_hash%' and public.traffic_ota_inventory()::text not like '%key_prefix%','Inventory never exposes device keys or hashes');
+select pg_temp.ok((select item->>'firmware_target'='radar_node_sim7080g' from jsonb_array_elements(public.traffic_ota_inventory()->'sensors') item where item->>'sensor_id'='test'),'Inventory includes the enrolled board binding');
+insert into storage.objects(bucket_id,name,metadata) values('traffic-firmware','traffic/radar/radar_node/9.0.0/firmware.bin','{"size":200}');
+select pg_temp.ok((select count(*)=1 from storage.objects where name='traffic/radar/radar_node/9.0.0/firmware.bin'),'Approved operators can read back private uploads');
+select pg_temp.denied($q$insert into storage.objects(bucket_id,name,metadata) values('traffic-firmware','traffic/radar/unknown/9.0.0/firmware.bin','{"size":200}')$q$);
+select pg_temp.denied($q$insert into storage.objects(bucket_id,name,metadata) values('traffic-firmware','traffic/radar/radar_node/9.0.0../firmware.bin','{"size":200}')$q$);
+select public.traffic_ota_register_release('radar_node','9.0.0','traffic/radar/radar_node/9.0.0/firmware.bin',repeat('a',64),200);
+select pg_temp.ok(jsonb_array_length(public.traffic_ota_inventory()->'releases')=1,'Registered release is available to Device Ops');
+select pg_temp.ok(not traffic_ota_private.can_upload('traffic/radar/radar_node/9.0.0/firmware.bin'),'A published release cannot be overwritten or reinserted');
+update storage.objects set metadata='{"size":201}' where bucket_id='traffic-firmware';
+delete from storage.objects where bucket_id='traffic-firmware';
+select pg_temp.ok((select count(*)=1 from storage.objects where name='traffic/radar/radar_node/9.0.0/firmware.bin' and metadata->>'size'='200'),'Operators cannot modify or delete firmware even under legacy permissive policies');
+reset role;set role anon;
+select pg_temp.ok((select count(*)=0 from storage.objects where bucket_id='traffic-firmware'),'Private firmware remains unavailable anonymously');
+select pg_temp.denied('select public.traffic_ota_inventory()');
+select pg_temp.denied($q$insert into storage.objects(bucket_id,name,metadata) values('traffic-firmware','traffic/radar/radar_node/9.0.1/firmware.bin','{"size":200}')$q$);
+reset role;
+select pg_temp.ok(not has_function_privilege('anon','public.traffic_ota_inventory()','execute'),'No anonymous inventory grant');
+select pg_temp.ok(not has_function_privilege('authenticated','public.traffic_ota_device_claim(text,text,text,text,text)','execute'),'Device credentials remain service-only');
+rollback;
+\echo Traffic Device Ops authorization and storage checks passed.

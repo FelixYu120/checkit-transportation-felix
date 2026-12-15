@@ -11,6 +11,7 @@
 #include "CloudUploadSchedule.h"
 #include "PassageJournal.h"
 #include "TrafficTracker.h"
+#include "OtaManager.h"
 
 namespace CheckIt {
 
@@ -88,6 +89,7 @@ class CloudTelemetry {
   bool enqueue(const CloudPassage &passage);
   void updateHealth(const CloudHealthSnapshot &snapshot);
   bool requestUploadNow();
+  bool consumeSetupResetRequest();
   size_t queueDepth() const;
   CloudTelemetryStats stats() const;
 
@@ -127,6 +129,7 @@ class CloudTelemetry {
   bool uploadPendingSummaries();
   bool uploadPendingPassages();
   bool uploadHealth();
+  bool registrationRemoved();
   bool uploadSummaries(
       const PreparedSummary *summaries,
       size_t summaryCount);
@@ -162,12 +165,14 @@ class CloudTelemetry {
   void recordDiscardedSummary();
 
   CloudTelemetryConfig config_;
+  OtaManager otaManager_;
   QueueHandle_t queue_;
   TaskHandle_t task_;
   bool enabled_;
   bool storageReady_;
   bool uploadRequested_;
   bool healthUploadRequested_;
+  bool setupResetRequested_;
   CloudUploadSchedule uploadSchedule_;
   PassageJournal passageJournal_;
   DirectionSummary summaries_[2];

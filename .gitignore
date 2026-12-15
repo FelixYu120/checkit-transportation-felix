@@ -11,6 +11,7 @@ __pycache__/
 .pio/
 *.parquet
 *.csv
+!v2/firmware/partitions_esp32_4mb_ota.csv
 *.cbor
 *.cbor.gz
 *.bin
@@ -46,3 +47,6 @@ pnpm-debug.log*
 !.vscode/extensions.json
 .idea/
 .DS_Store
+
+# Local flash backups, logs and validation records
+.checkit-validation/

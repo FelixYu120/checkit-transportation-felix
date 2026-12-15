@@ -2,11 +2,12 @@
 
 #include <cJSON.h>
 #include <esp_system.h>
+#include <esp_wifi.h>
 #include <math.h>
 #include <memory>
+#include <new>
 #include <stdlib.h>
 #include <string.h>
-#include <esp_wifi.h>
 #include <wifi_provisioning/manager.h>
 #include <wifi_provisioning/scheme_ble.h>
 
@@ -22,8 +23,7 @@ constexpr char kForceSetupKey[] = "force-setup";
 constexpr uint32_t kRestartDelayMs = 1200UL;
 constexpr size_t kConfigPacketBytes = 200;
 constexpr char kConfigEndpoint[] = "checkit-config";
-constexpr char kWifiVerifyEndpoint[] = "checkit-wifi";
-constexpr uint32_t kWifiVerifyTimeoutMs = 20000;
+constexpr char kWifiCheckEndpoint[] = "checkit-wifi";
 constexpr uint8_t kProvisioningServiceUuid[16] = {
     0xC1, 0x7A, 0x50, 0x52, 0x4F, 0x56, 0x49, 0x53,
     0x49, 0x4F, 0x4E, 0x01, 0x00, 0x00, 0x00, 0x01};
@@ -360,7 +360,7 @@ bool ProvisioningManager::startBle(uint32_t setupPin) {
   if (wifi_prov_scheme_ble_set_service_uuid(serviceUuid) != ESP_OK ||
       wifi_prov_mgr_disable_auto_stop(1000) != ESP_OK ||
       wifi_prov_mgr_endpoint_create(kConfigEndpoint) != ESP_OK ||
-      wifi_prov_mgr_endpoint_create(kWifiVerifyEndpoint) != ESP_OK ||
+      wifi_prov_mgr_endpoint_create(kWifiCheckEndpoint) != ESP_OK ||
       wifi_prov_mgr_start_provisioning(
           WIFI_PROV_SECURITY_1,
           setupPop_,
@@ -369,20 +369,20 @@ bool ProvisioningManager::startBle(uint32_t setupPin) {
       wifi_prov_mgr_endpoint_register(
           kConfigEndpoint,
           onConfigEndpoint,
-          this) != ESP_OK ||
-      wifi_prov_mgr_endpoint_register(
-          kWifiVerifyEndpoint,
-          onWifiVerifyEndpoint,
           this) != ESP_OK) {
     Serial.println("[SETUP] secure BLE provisioning startup failed");
     stopBle();
     return false;
   }
   endpointRegistered_ = true;
-  wifiVerifyEndpointRegistered_ = true;
-  wifiVerifyStatus_ = 0;
+  if (wifi_prov_mgr_endpoint_register(kWifiCheckEndpoint, onWifiCheckEndpoint, this) != ESP_OK) {
+    stopBle();
+    return false;
+  }
+  wifiCheckEndpointRegistered_ = true;
 
   state_.bleActive = true;
+  Serial.println("[SETUP] Field Teams Wi-Fi verification endpoint ready");
   Serial.printf(
       "[SETUP] BLE provisioning active as %s; Security 1 password required\n",
       advertisedName);
@@ -494,7 +494,10 @@ bool ProvisioningManager::parseConfigPayload(
     return false;
   }
 
-  ProvisioningSettings candidate = draftSettings_;
+  // Parse into the caller's isolated heap allocation. A second full settings
+  // record here overflows the small Bluetooth callback stack.
+  ProvisioningSettings &candidate = parsed;
+  candidate = draftSettings_;
   double schemaVersion = 0.0;
   double speedLimit = 0.0;
   double dangerSpeed = 0.0;
@@ -568,7 +571,6 @@ bool ProvisioningManager::parseConfigPayload(
   }
 
   if (valid) {
-    parsed = candidate;
     parsedOperatingMode = candidateMode;
   }
   return valid;
@@ -599,6 +601,29 @@ void ProvisioningManager::onArduinoEvent(arduino_event_t *event) {
 void ProvisioningManager::handleArduinoEvent(
     const arduino_event_t &event) {
   switch (event.event_id) {
+    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
+      WifiCheckStatus failure = WifiCheckStatus::CONNECTION_FAILED;
+      switch (event.event_info.wifi_sta_disconnected.reason) {
+        case WIFI_REASON_ASSOC_LEAVE: return; // Our intentional pre-check disconnect.
+        case WIFI_REASON_AUTH_FAIL:
+        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_MIC_FAILURE: failure = WifiCheckStatus::CREDENTIALS_REJECTED; break;
+        case WIFI_REASON_NO_AP_FOUND: failure = WifiCheckStatus::NETWORK_NOT_FOUND; break;
+        default: break;
+      }
+      portENTER_CRITICAL(&wifiCheckMux_);
+      wifiCheck_.finish(failure);
+      portEXIT_CRITICAL(&wifiCheckMux_);
+      break;
+    }
+    case ARDUINO_EVENT_WIFI_SCAN_DONE:
+      Serial.printf(
+          "[SETUP] Wi-Fi scan channel complete status=%u APs=%u\n",
+          static_cast<unsigned int>(event.event_info.wifi_scan_done.status),
+          static_cast<unsigned int>(event.event_info.wifi_scan_done.number));
+      break;
+
     case ARDUINO_EVENT_PROV_CRED_RECV:
       copyValue(
           draftSettings_.wifiSsid,
@@ -620,41 +645,92 @@ void ProvisioningManager::handleArduinoEvent(
       break;
     case ARDUINO_EVENT_PROV_CRED_FAIL:
       wifiProvisioned_ = false;
+      wifiProvisioningNeedsReset_ = true;
       Serial.println(event.event_info.prov_fail_reason == WIFI_PROV_STA_AUTH_ERROR
           ? "[SETUP] Wi-Fi authentication failed"
           : "[SETUP] Wi-Fi access point not found");
-      break;
-    case ARDUINO_EVENT_WIFI_STA_GOT_IP:
-      if (wifiVerifyStatus_ == 1) {
-        Serial.println("[SETUP] Wi-Fi check: joined and got an address");
-        finishWifiVerify(3);
-      }
-      break;
-    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
-      if (wifiVerifyStatus_ == 1) {
-        const uint8_t reason = event.event_info.wifi_sta_disconnected.reason;
-        Serial.printf("[SETUP] Wi-Fi check: disconnected reason=%u\n", reason);
-        if (reason == WIFI_REASON_NO_AP_FOUND) {
-          finishWifiVerify(5);
-        } else if (reason == WIFI_REASON_AUTH_FAIL ||
-                   reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
-                   reason == WIFI_REASON_HANDSHAKE_TIMEOUT ||
-                   reason == WIFI_REASON_AUTH_EXPIRE ||
-                   reason == WIFI_REASON_MIC_FAILURE) {
-          finishWifiVerify(4);
-        } else if (wifiVerifyRetries_ < 3) {
-          wifiVerifyRetries_ = wifiVerifyRetries_ + 1;
-          esp_wifi_connect();
-        } else {
-          finishWifiVerify(7);
-        }
-      }
       break;
     case ARDUINO_EVENT_PROV_END:
       state_.bleActive = false;
       break;
     default:
       break;
+  }
+}
+
+esp_err_t ProvisioningManager::onWifiCheckEndpoint(uint32_t sessionId,
+    const uint8_t *input, ssize_t inputLength, uint8_t **output,
+    ssize_t *outputLength, void *context) {
+  auto *manager = static_cast<ProvisioningManager *>(context);
+  if (!manager || !output || !outputLength) return ESP_ERR_INVALID_ARG;
+  const size_t length = inputLength > 0 ? static_cast<size_t>(inputLength) : 0;
+  const uint32_t id = WifiCredentialCheck::requestId(input, length);
+  WifiCheckStatus status = WifiCheckStatus::INVALID_REQUEST;
+  if (!manager->state_.provisioned && !manager->state_.restartPending) {
+    portENTER_CRITICAL(&manager->wifiCheckMux_);
+    status = manager->wifiCheck_.request(sessionId, input, length);
+    if (input && length >= 6 && input[1] == 3 && status == WifiCheckStatus::IDLE)
+      manager->wifiCheckDisconnectRequested_ = true;
+    portEXIT_CRITICAL(&manager->wifiCheckMux_);
+    if (input && length >= 8 && input[1] == 1 && status == WifiCheckStatus::PENDING) {
+      // A Wi-Fi check must never commit an older deployment draft.
+      manager->customConfigReceived_ = false;
+      manager->wifiCredentialsReceived_ = false;
+      manager->wifiProvisioned_ = false;
+      manager->configurationTransfer_.reset();
+    }
+  }
+  auto *response = static_cast<uint8_t *>(malloc(6));
+  if (!response) return ESP_ERR_NO_MEM;
+  response[0] = 1; response[1] = static_cast<uint8_t>(status);
+  for (size_t i = 0; i < 4; ++i) response[2 + i] = static_cast<uint8_t>(id >> (8 * i));
+  *output = response; *outputLength = 6;
+  return ESP_OK;
+}
+
+void ProvisioningManager::updateWifiCheck(uint32_t nowMs) {
+  char ssid[33]{}, password[65]{};
+  portENTER_CRITICAL(&wifiCheckMux_);
+  const bool start = wifiCheck_.takeCredentials(ssid, password, nowMs);
+  const WifiCheckStatus before = wifiCheck_.status();
+  wifiCheck_.tick(nowMs);
+  bool disconnect = wifiCheck_.takeDisconnectRequest() || wifiCheckDisconnectRequested_ ||
+      (before == WifiCheckStatus::CONNECTING && wifiCheck_.status() == WifiCheckStatus::TIMEOUT);
+  wifiCheckDisconnectRequested_ = false;
+  portEXIT_CRITICAL(&wifiCheckMux_);
+  if (disconnect) esp_wifi_disconnect();
+  if (start) {
+    // Verification uses RAM credentials and does not emit provisioning events,
+    // save NVS, publish a sensor, stop BLE, or authorize a setup commit.
+    WiFi.setAutoReconnect(false);
+    esp_wifi_disconnect();
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    if (wifiProvisioningNeedsReset_ && wifi_prov_mgr_reset_sm_state_on_failure() == ESP_OK)
+      wifiProvisioningNeedsReset_ = false;
+    wifi_config_t temporary{};
+    memcpy(temporary.sta.ssid, ssid, strlen(ssid));
+    memcpy(temporary.sta.password, password, strlen(password));
+    const bool accepted = esp_wifi_set_config(WIFI_IF_STA, &temporary) == ESP_OK &&
+        esp_wifi_connect() == ESP_OK;
+    memset(password, 0, sizeof(password));
+    memset(&temporary, 0, sizeof(temporary));
+    if (!accepted) {
+      portENTER_CRITICAL(&wifiCheckMux_);
+      wifiCheck_.finish(WifiCheckStatus::CONNECTION_FAILED);
+      portEXIT_CRITICAL(&wifiCheckMux_);
+    }
+    Serial.println("[SETUP] temporary Wi-Fi credential check started");
+  }
+  // Inspect the driver's current association as well as the IP event status;
+  // an old cached WL_CONNECTED value cannot approve a new password.
+  wifi_ap_record_t associated{};
+  portENTER_CRITICAL(&wifiCheckMux_);
+  const bool checking = wifiCheck_.status() == WifiCheckStatus::CONNECTING;
+  portEXIT_CRITICAL(&wifiCheckMux_);
+  if (checking && WiFi.status() == WL_CONNECTED && esp_wifi_sta_get_ap_info(&associated) == ESP_OK) {
+    portENTER_CRITICAL(&wifiCheckMux_);
+    wifiCheck_.finish(WifiCheckStatus::CONNECTED);
+    portEXIT_CRITICAL(&wifiCheckMux_);
   }
 }
 
@@ -674,6 +750,19 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
         outputLength);
     return ESP_ERR_INVALID_ARG;
   }
+
+  Serial.printf("[SETUP] config packet bytes=%u stack_min=%u\n",
+      static_cast<unsigned>(inputLength),
+      static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+  portENTER_CRITICAL(&manager->wifiCheckMux_);
+  const bool checkingWifi = manager->wifiCheck_.running();
+  if (!checkingWifi) manager->wifiCheck_.cancel();
+  portEXIT_CRITICAL(&manager->wifiCheckMux_);
+  if (checkingWifi) {
+    return setResponse("{\"ok\":false,\"error\":\"wifi_check_in_progress\"}", output, outputLength)
+        ? ESP_OK : ESP_ERR_NO_MEM;
+  }
+  WiFi.setAutoReconnect(true);
 
   using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
   const size_t length = static_cast<size_t>(inputLength);
@@ -715,9 +804,13 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
   }
   transfer.reset();
 
-  ProvisioningSettings parsed{};
+  std::unique_ptr<ProvisioningSettings> parsed(new (std::nothrow) ProvisioningSettings{});
+  if (!parsed) {
+    return setResponse("{\"ok\":false,\"error\":\"out_of_memory\"}", output, outputLength)
+        ? ESP_OK : ESP_ERR_NO_MEM;
+  }
   OperatingMode parsedOperatingMode = OperatingMode::RADAR_WARNING;
-  if (!manager->parseConfigPayload(root.get(), parsed, parsedOperatingMode)) {
+  if (!manager->parseConfigPayload(root.get(), *parsed, parsedOperatingMode)) {
     Serial.println("[SETUP] Configuration payload rejected");
     return setResponse(
         "{\"ok\":false,\"error\":\"invalid_config\"}",
@@ -740,12 +833,12 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
           ? ESP_OK : ESP_ERR_NO_MEM;
     }
     manager->wifiCredentialsReceived_ = false;
-    memset(parsed.wifiSsid, 0, sizeof(parsed.wifiSsid));
-    memset(parsed.wifiPassword, 0, sizeof(parsed.wifiPassword));
+    memset(parsed->wifiSsid, 0, sizeof(parsed->wifiSsid));
+    memset(parsed->wifiPassword, 0, sizeof(parsed->wifiPassword));
     Serial.println("[SETUP] Cleared failed Wi-Fi attempt; ready for new credentials");
   }
 
-  manager->draftSettings_ = parsed;
+  manager->draftSettings_ = *parsed;
   manager->draftOperatingMode_ = parsedOperatingMode;
   manager->customConfigReceived_ = true;
   Serial.println("[SETUP] Configuration accepted");
@@ -759,98 +852,16 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
   return ESP_OK;
 }
 
-void ProvisioningManager::finishWifiVerify(uint8_t status) {
-  wifiVerifyStatus_ = status;
-  // A check never keeps the connection: setup joins again when it applies
-  // the credentials through Espressif provisioning.
-  esp_wifi_disconnect();
-  static const char *const kNames[] = {"", "", "", "connected", "wrong password",
-                                       "network not found", "timed out", "failed"};
-  Serial.printf("[SETUP] Wi-Fi check result: %s\n", status < 8 ? kNames[status] : "?");
-}
-
-esp_err_t ProvisioningManager::onWifiVerifyEndpoint(
-    uint32_t sessionId,
-    const uint8_t *input,
-    ssize_t inputLength,
-    uint8_t **output,
-    ssize_t *outputLength,
-    void *context) {
-  (void)sessionId;
-  auto *manager = static_cast<ProvisioningManager *>(context);
-  if (manager == nullptr || input == nullptr || inputLength < 6 ||
-      input[0] != 1 || output == nullptr || outputLength == nullptr) {
-    return ESP_ERR_INVALID_ARG;
-  }
-  const uint8_t op = input[1];
-  const uint32_t id = static_cast<uint32_t>(input[2]) |
-      (static_cast<uint32_t>(input[3]) << 8) |
-      (static_cast<uint32_t>(input[4]) << 16) |
-      (static_cast<uint32_t>(input[5]) << 24);
-  uint8_t status = 7;
-
-  if (op == 1) {
-    const size_t ssidLength = inputLength >= 8 ? input[6] : 0;
-    const size_t passwordLength = inputLength >= 8 ? input[7] : 0;
-    if (manager->state_.provisioned || inputLength < 8 || ssidLength == 0 ||
-        ssidLength > 32 || passwordLength > 64 ||
-        static_cast<size_t>(inputLength) != 8 + ssidLength + passwordLength) {
-      status = 4;
-    } else {
-      wifi_config_t config{};
-      memcpy(config.sta.ssid, input + 8, ssidLength);
-      memcpy(config.sta.password, input + 8 + ssidLength, passwordLength);
-      config.sta.threshold.authmode =
-          passwordLength == 0 ? WIFI_AUTH_OPEN : WIFI_AUTH_WEP;
-      manager->wifiVerifyId_ = id;
-      manager->wifiVerifyRetries_ = 0;
-      manager->wifiVerifyStartMs_ = millis();
-      manager->wifiVerifyStatus_ = 1;
-      esp_wifi_disconnect();
-      if (esp_wifi_set_config(WIFI_IF_STA, &config) != ESP_OK ||
-          esp_wifi_connect() != ESP_OK) {
-        manager->finishWifiVerify(7);
-      } else {
-        Serial.printf("[SETUP] Wi-Fi check started for '%.*s'\n",
-                      static_cast<int>(ssidLength), input + 8);
-      }
-      status = manager->wifiVerifyStatus_;
-    }
-  } else if (op == 2 && id == manager->wifiVerifyId_) {
-    if (manager->wifiVerifyStatus_ == 1 &&
-        millis() - manager->wifiVerifyStartMs_ > kWifiVerifyTimeoutMs) {
-      manager->finishWifiVerify(6);
-    }
-    status = manager->wifiVerifyStatus_ == 0 ? 7 : manager->wifiVerifyStatus_;
-  } else if (op == 3 && id == manager->wifiVerifyId_) {
-    if (manager->wifiVerifyStatus_ == 1) manager->finishWifiVerify(7);
-    manager->wifiVerifyStatus_ = 0;
-    status = 7;
-  }
-
-  uint8_t *reply = static_cast<uint8_t *>(malloc(6));
-  if (reply == nullptr) return ESP_ERR_NO_MEM;
-  reply[0] = 1;
-  reply[1] = status;
-  reply[2] = static_cast<uint8_t>(id);
-  reply[3] = static_cast<uint8_t>(id >> 8);
-  reply[4] = static_cast<uint8_t>(id >> 16);
-  reply[5] = static_cast<uint8_t>(id >> 24);
-  *output = reply;
-  *outputLength = 6;
-  return ESP_OK;
-}
-
 void ProvisioningManager::stopBle() {
+  if (wifiCheckEndpointRegistered_) {
+    wifi_prov_mgr_endpoint_unregister(kWifiCheckEndpoint);
+    wifiCheckEndpointRegistered_ = false;
+  }
   state_.bleActive = false;
   configurationTransfer_.reset();
   if (endpointRegistered_) {
     wifi_prov_mgr_endpoint_unregister(kConfigEndpoint);
     endpointRegistered_ = false;
-  }
-  if (wifiVerifyEndpointRegistered_) {
-    wifi_prov_mgr_endpoint_unregister(kWifiVerifyEndpoint);
-    wifiVerifyEndpointRegistered_ = false;
   }
   if (managerInitialized_) {
     wifi_prov_mgr_stop_provisioning();
@@ -867,6 +878,7 @@ void ProvisioningManager::stopBle() {
 }
 
 void ProvisioningManager::update(uint32_t nowMs) {
+  if (state_.bleActive && !state_.provisioned && !state_.restartPending) updateWifiCheck(nowMs);
   if (state_.restartPending &&
       static_cast<int32_t>(nowMs - restartAtMs_) >= 0) {
     if (state_.bleActive) {

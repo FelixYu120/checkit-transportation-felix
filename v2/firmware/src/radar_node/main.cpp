@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "CheckItConfig.h"
+#include "BoardStatusLed.h"
 #include "CheckItProtocol.h"
 #include "CloudTelemetry.h"
 #include "DecisionEngine.h"
@@ -73,6 +74,8 @@ extern "C" bool btInUse() { return true; }
 using namespace CheckIt;
 
 namespace {
+
+BoardStatusLed boardStatusLed;
 
 LonelyBinaryDisplay speedDisplay(
     CHECKIT_SPEED_DISPLAY_DATA_PIN,
@@ -2036,37 +2039,40 @@ void sendHeartbeat(uint32_t nowMs) {
 }  // namespace
 
 #if CONFIG_IDF_TARGET_ESP32
-#include <FFat.h>
+#include "PassageStorage.h"
 #include <Preferences.h>
 // Classic ESP32 (no PSRAM): BLE provisioning leaves too little heap to format
-// or mount FFat later in setup(). Mount it first, following the journal's rule
+// or mount storage later in setup(). Mount it first, following the journal's rule
 // of formatting only a partition this firmware has never initialized.
 static void earlyMountPassageStorage() {
   // 4 open files (journal uses .bin/.tmp/.bak) instead of the default 10:
   // each slot reserves a 4 KB sector buffer on a heap with no PSRAM.
-  if (FFat.begin(false, "/ffat", 4, "ffat")) {
-    Serial.println("[STORAGE] early FFat mount ok");
+  if (CheckIt::mountPassageStorage()) {
+    Serial.println("[STORAGE] early passage filesystem mount ok");
     return;
   }
   Preferences prefs;
   bool initialized = false;
   if (prefs.begin("checkit-data", true)) {
-    initialized = prefs.getBool("ffat-init", false);
+    initialized = prefs.getBool(CheckIt::kPassageInitializedKey, false);
     prefs.end();
   }
   if (initialized) {
-    Serial.println("[STORAGE] early FFat mount failed; not formatting existing data");
+    Serial.println("[STORAGE] early passage filesystem mount failed; not formatting existing data");
     return;
   }
   Serial.println("[STORAGE] formatting new passage data partition before BLE");
-  FFat.end();
-  const bool ok = FFat.format() && FFat.begin(false, "/ffat", 4, "ffat");
-  Serial.println(ok ? "[STORAGE] early FFat format+mount ok" : "[STORAGE] early FFat format failed");
+  CHECKIT_PASSAGE_FS.end();
+  const bool ok = CHECKIT_PASSAGE_FS.format() && CheckIt::mountPassageStorage();
+  Serial.println(ok ? "[STORAGE] early passage filesystem format+mount ok" : "[STORAGE] early passage filesystem format failed");
 }
 #endif
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
+  boardStatusLed.begin();
+  Serial.printf("[BOOT] firmware=%s reset_reason=%u\n", CHECKIT_FIRMWARE_VERSION,
+      static_cast<unsigned>(esp_reset_reason()));
   Serial.printf("[HEAP] setup-start free=%u largest=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
 #if CONFIG_IDF_TARGET_ESP32
   earlyMountPassageStorage();
@@ -2240,7 +2246,7 @@ void setup() {
   // the dashboard and uploader as well. The node restarts after setup commits,
   // so both start normally on the next boot.
   if (provisioningManager.bleActive()) {
-    FFat.end();  // journal is unused until setup commits and the node restarts
+    CHECKIT_PASSAGE_FS.end();  // journal is unused until setup commits and the node restarts
     Serial.printf(
         "[SETUP] setup mode: dashboard/uploader deferred until after setup; heap free=%u largest=%u\n",
         static_cast<unsigned>(ESP.getFreeHeap()),
@@ -2277,6 +2283,7 @@ void setup() {
 
 void loop() {
   const uint32_t nowMs = millis();
+  boardStatusLed.update(nowMs);
   static uint32_t lastSpeedDisplayRefreshMs = 0;
   if (static_cast<uint32_t>(nowMs - lastSpeedDisplayRefreshMs) >= 100UL) {
     lastSpeedDisplayRefreshMs = nowMs;
@@ -2347,6 +2354,9 @@ void loop() {
   updateRadarWeb();
   maintainInternetWiFi(nowMs);
   updateCloudHealth(nowMs);
-  provisioningManager.update(nowMs);
+  if (cloudTelemetry.consumeSetupResetRequest()) {
+    provisioningManager.requestSetupReset(millis());
+  }
+  provisioningManager.update(millis());
   delay(1);
 }

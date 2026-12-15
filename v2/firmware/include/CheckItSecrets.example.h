@@ -40,3 +40,9 @@
 
 // Friendly installation name shown in health reports.
 #define CHECKIT_DEVICE_NAME "Pepper Canyon Radar 1"
+
+// Optional: dedicated Traffic OTA API implementing Occupancy's device protocol.
+// Empty selects this device's provisioned Supabase Edge Function and CA bundle.
+// Never use Occupancy's API URL. Supply a PEM root only for a custom API host.
+#define CHECKIT_OTA_API_URL ""
+#define CHECKIT_OTA_API_CA_CERT ""

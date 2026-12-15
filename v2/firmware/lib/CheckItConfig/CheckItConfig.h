@@ -1,7 +1,12 @@
 #pragma once
 
 #ifndef CHECKIT_FIRMWARE_VERSION
-#define CHECKIT_FIRMWARE_VERSION "3.1.0-lean"
+#define CHECKIT_FIRMWARE_VERSION "3.2.0-ota"
+#endif
+
+// Enabled only by the explicit LILYGO T-SIM7080G-S3 PMU board environment.
+#ifndef CHECKIT_BOARD_AXP2101_LED
+#define CHECKIT_BOARD_AXP2101_LED 0
 #endif
 
 // ---------------------------------------------------------------------------
@@ -71,6 +76,9 @@
 // Completed anonymous tracks are queued to a separate FreeRTOS uploader. The
 // warning path never waits for cloud work.
 #define CHECKIT_SUPABASE_PASSAGE_TABLE "traffic_passages"
+#ifndef CHECKIT_JOURNAL_USE_LITTLEFS
+#define CHECKIT_JOURNAL_USE_LITTLEFS 0
+#endif
 #define CHECKIT_CLOUD_QUEUE_DEPTH 16
 #define CHECKIT_CLOUD_QUEUE_WAIT_MS 250UL
 #define CHECKIT_CLOUD_UPLOAD_INTERVAL_MS 3600000UL
@@ -88,7 +96,9 @@
 #define CHECKIT_CLOUD_WIFI_OFFLINE_RESTART_MS 900000UL
 #define CHECKIT_CLOUD_HEALTH_INTERVAL_MS 600000UL
 #define CHECKIT_CLOUD_HEALTH_RETRY_MS 60000UL
-#define CHECKIT_CLOUD_HEALTH_STARTUP_DELAY_MS 30000UL
+#define CHECKIT_CLOUD_HEALTH_STARTUP_DELAY_MS 0UL
+#define CHECKIT_CLOUD_REGISTRATION_CHECK_MS 10000UL
+#define CHECKIT_CLOUD_HEALTH_INITIAL_RETRY_MS 5000UL
 #define CHECKIT_HEALTH_SNAPSHOT_INTERVAL_MS 5000UL
 #define CHECKIT_CLOUD_TASK_STACK_BYTES 20480
 

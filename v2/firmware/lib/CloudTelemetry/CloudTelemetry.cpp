@@ -1,4 +1,5 @@
 #include "CloudTelemetry.h"
+#include "RegistrationLifecycle.h"
 
 #include <HTTPClient.h>
 #if CHECKIT_CELLULAR
@@ -178,6 +179,7 @@ CloudTelemetry::CloudTelemetry(const CloudTelemetryConfig &config)
       storageReady_(false),
       uploadRequested_(false),
       healthUploadRequested_(false),
+      setupResetRequested_(false),
       uploadSchedule_(
           CHECKIT_CLOUD_UPLOAD_INTERVAL_MS,
           CHECKIT_CLOUD_RETRY_BASE_MS,
@@ -356,6 +358,55 @@ bool CloudTelemetry::consumeHealthRequest() {
   return requested;
 }
 
+bool CloudTelemetry::consumeSetupResetRequest() {
+  portENTER_CRITICAL(&controlMux_);
+  const bool requested = setupResetRequested_;
+  setupResetRequested_ = false;
+  portEXIT_CRITICAL(&controlMux_);
+  return requested;
+}
+
+bool CloudTelemetry::registrationRemoved() {
+  String url(config_.projectUrl);
+  while (url.endsWith("/")) url.remove(url.length() - 1);
+  url += F("/rest/v1/rpc/checkit_removed_sensor_registration");
+  String request(F("{\"p_sensor_id\":"));
+  appendJsonString(request, config_.sensorId);
+  request += '}';
+  String response;
+  int status = -1;
+#if CHECKIT_CELLULAR
+  url += F("?apikey=");
+  url += config_.publishableKey;
+  modemLink().setCaBundle(kSupabaseTrustAnchors);
+  status = modemLink().httpsPost(url, F("Accept: application/json"), request, &response, true);
+#else
+  WiFiClientSecure client;
+  client.setCACert(kSupabaseTrustAnchors);
+  client.setHandshakeTimeout(5);
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(4000);
+  if (http.begin(client, url)) {
+    http.addHeader(F("apikey"), config_.publishableKey);
+    http.addHeader(F("Content-Type"), F("application/json"));
+    if (strncmp(config_.publishableKey, "sb_publishable_", 15) != 0) {
+      String authorization(F("Bearer "));
+      authorization += config_.publishableKey;
+      http.addHeader(F("Authorization"), authorization);
+    }
+    status = http.POST(request);
+    if (status == 200 && http.getSize() <= 512) response = http.getString();
+    http.end();
+  }
+#endif
+  // Absence, errors and other IDs never clear a working installation.
+  const bool removed = registrationRemovalConfirmed(status, response.c_str(), response.length(), config_.sensorId);
+  Serial.printf("[SETUP] removal check HTTP %d bytes=%u confirmed=%s\n",
+                status, static_cast<unsigned int>(response.length()), removed ? "yes" : "no");
+  return removed;
+}
+
 void CloudTelemetry::updateScheduleStats() {
   const PassageJournalStats storage = passageJournal_.stats();
   portENTER_CRITICAL(&statsMux_);
@@ -413,6 +464,8 @@ void CloudTelemetry::run() {
   CloudPassage passage{};
   const TickType_t waitTicks =
       pdMS_TO_TICKS(CHECKIT_CLOUD_QUEUE_WAIT_MS);
+  uint32_t nextRegistrationCheckMs = 0;
+  bool removed = false;
 
   for (;;) {
     if (xQueueReceive(queue_, &passage, waitTicks) == pdTRUE) {
@@ -469,20 +522,21 @@ void CloudTelemetry::run() {
     portENTER_CRITICAL(&healthMux_);
     hasHealth = healthAvailable_;
     portEXIT_CRITICAL(&healthMux_);
-    const bool automaticHealth = hasHealth &&
+    const bool healthReady = hasHealth && config_.networkTimeReady() &&
+        static_cast<uint32_t>(time(nullptr)) >= CHECKIT_MIN_VALID_UNIX_TIME &&
+        cloudLinkUp();
+    const bool automaticHealth = healthReady &&
         static_cast<int32_t>(nowMs - nextHealthAttemptMs_) >= 0;
-    if (manualHealth || automaticHealth) {
-      bool healthSuccess = false;
-      if (hasHealth && cloudLinkUp() &&
-          config_.networkTimeReady() &&
-          static_cast<uint32_t>(time(nullptr)) >=
-              CHECKIT_MIN_VALID_UNIX_TIME) {
-        healthSuccess = uploadHealth();
-      }
-      nextHealthAttemptMs_ = nowMs +
+    // Waiting for the modem/time is not an HTTP failure. Leave the first
+    // report due so it starts on the first worker tick with all prerequisites.
+    if (!removed && healthReady && (manualHealth || automaticHealth)) {
+      const bool healthSuccess = uploadHealth();
+      nextHealthAttemptMs_ = millis() +
           (healthSuccess
               ? CHECKIT_CLOUD_HEALTH_INTERVAL_MS
-              : CHECKIT_CLOUD_HEALTH_RETRY_MS);
+              : stats_.uploadedHealthReports == 0
+                  ? CHECKIT_CLOUD_HEALTH_INITIAL_RETRY_MS
+                  : CHECKIT_CLOUD_HEALTH_RETRY_MS);
       if (!healthSuccess) {
         portENTER_CRITICAL(&statsMux_);
         ++stats_.healthUploadFailures;
@@ -490,7 +544,23 @@ void CloudTelemetry::run() {
       }
     }
 
-    if (uploadSchedule_.attemptDue(nowMs)) {
+    if (!removed && healthReady &&
+        static_cast<int32_t>(millis() - nextRegistrationCheckMs) >= 0) {
+      removed = registrationRemoved();
+      nextRegistrationCheckMs = millis() + CHECKIT_CLOUD_REGISTRATION_CHECK_MS;
+      if (removed) {
+        portENTER_CRITICAL(&controlMux_);
+        setupResetRequested_ = true;
+        portEXIT_CRITICAL(&controlMux_);
+        Serial.println("[SETUP] cloud confirmed this radar was removed; reopening secure setup");
+      }
+    }
+
+    if (!removed && healthReady) {
+      otaManager_.tick(config_.sensorId, config_.projectUrl);
+    }
+
+    if (!removed && uploadSchedule_.attemptDue(nowMs)) {
       bool success =
           passageJournal_.pendingCount() == 0 && pendingSummaryCount_ == 0;
       if (!success &&

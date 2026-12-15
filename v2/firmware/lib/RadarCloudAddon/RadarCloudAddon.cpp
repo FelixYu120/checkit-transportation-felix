@@ -92,7 +92,8 @@ void connect(){
  Serial.printf("[CLOUD] configured sensor=%s; app limit=%u km/h; display=mph; uploader=%s\n",manager.settings().sensorId,manager.settings().speedLimitKmh,cloud.enabled()?"ready":"unavailable");
 }
 void update(uint32_t now){
- LogisticsSetup::update();manager.update(now);
+ if(cloud.consumeSetupResetRequest())manager.requestSetupReset(millis());
+ LogisticsSetup::update();manager.update(millis());
  if(!manager.provisioned()||manager.state().restartPending)return;
  if(WiFi.status()!=WL_CONNECTED && uint32_t(now-lastConnect)>=15000){lastConnect=now;WiFi.reconnect();}
  if(cloudStarted){

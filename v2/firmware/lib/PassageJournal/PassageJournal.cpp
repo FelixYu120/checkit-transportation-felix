@@ -1,6 +1,6 @@
 #include "PassageJournal.h"
 
-#include <FFat.h>
+#include "PassageStorage.h"
 #include <FS.h>
 #include <string.h>
 
@@ -13,8 +13,8 @@ constexpr char kJournalPath[] = "/traffic-passages.bin";
 constexpr char kTemporaryPath[] = "/traffic-passages.tmp";
 constexpr char kBackupPath[] = "/traffic-passages.bak";
 constexpr char kPreferencesNamespace[] = "checkit-data";
-constexpr char kInitializedKey[] = "ffat-init";
-constexpr char kAcknowledgedKey[] = "pass-ack";
+constexpr const char *kInitializedKey = kPassageInitializedKey;
+constexpr const char *kAcknowledgedKey = kPassageAcknowledgedKey;
 constexpr uint32_t kRecordMagic = 0x43545047UL;  // "CTPG"
 constexpr uint16_t kRecordVersion = 1;
 
@@ -90,7 +90,7 @@ bool PassageJournal::mountStorage() {
     return false;
   }
 
-  if (FFat.begin(false)) {
+  if (mountPassageStorage()) {
     preferences_.putBool(kInitializedKey, true);
     return true;
   }
@@ -100,13 +100,13 @@ bool PassageJournal::mountStorage() {
   // of silently erasing training data.
   if (preferences_.getBool(kInitializedKey, false)) {
     Serial.println(
-        "[STORAGE] FFat mount failed; refusing to format existing data");
+        "[STORAGE] passage filesystem mount failed; refusing to format existing data");
     return false;
   }
 
   Serial.println("[STORAGE] initializing passage data partition once");
-  FFat.end();
-  if (!FFat.format() || !FFat.begin(false)) {
+  CHECKIT_PASSAGE_FS.end();
+  if (!CHECKIT_PASSAGE_FS.format() || !mountPassageStorage()) {
     return false;
   }
   preferences_.putBool(kInitializedKey, true);
@@ -114,17 +114,17 @@ bool PassageJournal::mountStorage() {
 }
 
 bool PassageJournal::recoverFiles() {
-  if (!FFat.exists(kJournalPath)) {
-    if (FFat.exists(kTemporaryPath)) {
-      if (!FFat.rename(kTemporaryPath, kJournalPath)) {
+  if (!CHECKIT_PASSAGE_FS.exists(kJournalPath)) {
+    if (CHECKIT_PASSAGE_FS.exists(kTemporaryPath)) {
+      if (!CHECKIT_PASSAGE_FS.rename(kTemporaryPath, kJournalPath)) {
         return false;
       }
-    } else if (FFat.exists(kBackupPath)) {
-      if (!FFat.rename(kBackupPath, kJournalPath)) {
+    } else if (CHECKIT_PASSAGE_FS.exists(kBackupPath)) {
+      if (!CHECKIT_PASSAGE_FS.rename(kBackupPath, kJournalPath)) {
         return false;
       }
     } else {
-      File created = FFat.open(kJournalPath, FILE_WRITE);
+      File created = CHECKIT_PASSAGE_FS.open(kJournalPath, FILE_WRITE);
       if (!created) {
         return false;
       }
@@ -132,18 +132,18 @@ bool PassageJournal::recoverFiles() {
       created.close();
     }
   }
-  if (FFat.exists(kTemporaryPath)) {
-    FFat.remove(kTemporaryPath);
+  if (CHECKIT_PASSAGE_FS.exists(kTemporaryPath)) {
+    CHECKIT_PASSAGE_FS.remove(kTemporaryPath);
   }
-  if (FFat.exists(kBackupPath)) {
-    FFat.remove(kBackupPath);
+  if (CHECKIT_PASSAGE_FS.exists(kBackupPath)) {
+    CHECKIT_PASSAGE_FS.remove(kBackupPath);
   }
   return true;
 }
 
 bool PassageJournal::repairTrailingBytes(uint32_t alignedSize) {
-  File source = FFat.open(kJournalPath, FILE_READ);
-  File destination = FFat.open(kTemporaryPath, FILE_WRITE);
+  File source = CHECKIT_PASSAGE_FS.open(kJournalPath, FILE_READ);
+  File destination = CHECKIT_PASSAGE_FS.open(kTemporaryPath, FILE_WRITE);
   if (!source || !destination) {
     source.close();
     destination.close();
@@ -168,20 +168,20 @@ bool PassageJournal::repairTrailingBytes(uint32_t alignedSize) {
   source.close();
   destination.close();
 
-  FFat.remove(kBackupPath);
-  if (!FFat.rename(kJournalPath, kBackupPath)) {
+  CHECKIT_PASSAGE_FS.remove(kBackupPath);
+  if (!CHECKIT_PASSAGE_FS.rename(kJournalPath, kBackupPath)) {
     return false;
   }
-  if (!FFat.rename(kTemporaryPath, kJournalPath)) {
-    FFat.rename(kBackupPath, kJournalPath);
+  if (!CHECKIT_PASSAGE_FS.rename(kTemporaryPath, kJournalPath)) {
+    CHECKIT_PASSAGE_FS.rename(kBackupPath, kJournalPath);
     return false;
   }
-  FFat.remove(kBackupPath);
+  CHECKIT_PASSAGE_FS.remove(kBackupPath);
   return true;
 }
 
 bool PassageJournal::scanRecords() {
-  File file = FFat.open(kJournalPath, FILE_READ);
+  File file = CHECKIT_PASSAGE_FS.open(kJournalPath, FILE_READ);
   if (!file) {
     return false;
   }
@@ -211,7 +211,7 @@ bool PassageJournal::scanRecords() {
 
   pendingRecords_ = 0;
   corruptRecords_ = 0;
-  file = FFat.open(kJournalPath, FILE_READ);
+  file = CHECKIT_PASSAGE_FS.open(kJournalPath, FILE_READ);
   if (!file || !file.seek(acknowledgedOffset_)) {
     file.close();
     return false;
@@ -231,8 +231,8 @@ bool PassageJournal::scanRecords() {
 }
 
 void PassageJournal::refreshCapacity() {
-  usedBytes_ = static_cast<uint32_t>(FFat.usedBytes());
-  freeBytes_ = static_cast<uint32_t>(FFat.freeBytes());
+  usedBytes_ = static_cast<uint32_t>(CHECKIT_PASSAGE_FS.usedBytes());
+  freeBytes_ = static_cast<uint32_t>(CHECKIT_PASSAGE_FS.totalBytes()) - usedBytes_;
 }
 
 bool PassageJournal::begin() {
@@ -272,7 +272,7 @@ bool PassageJournal::append(const CloudPassage &passage) {
       reinterpret_cast<const uint8_t *>(&record),
       kChecksumBytes);
 
-  File file = FFat.open(kJournalPath, FILE_APPEND);
+  File file = CHECKIT_PASSAGE_FS.open(kJournalPath, FILE_APPEND);
   const bool accepted = file &&
       file.write(
           reinterpret_cast<const uint8_t *>(&record),
@@ -311,7 +311,7 @@ size_t PassageJournal::readBatch(
 
   const uint32_t startOffset = acknowledgedOffset_;
   nextOffset = startOffset;
-  File file = FFat.open(kJournalPath, FILE_READ);
+  File file = CHECKIT_PASSAGE_FS.open(kJournalPath, FILE_READ);
   if (!file || !file.seek(startOffset)) {
     file.close();
     unlock();
@@ -335,8 +335,8 @@ size_t PassageJournal::readBatch(
 }
 
 bool PassageJournal::compact() {
-  File source = FFat.open(kJournalPath, FILE_READ);
-  File destination = FFat.open(kTemporaryPath, FILE_WRITE);
+  File source = CHECKIT_PASSAGE_FS.open(kJournalPath, FILE_READ);
+  File destination = CHECKIT_PASSAGE_FS.open(kTemporaryPath, FILE_WRITE);
   if (!source || !destination || !source.seek(acknowledgedOffset_)) {
     source.close();
     destination.close();
@@ -362,15 +362,15 @@ bool PassageJournal::compact() {
   if (preferences_.putULong(kAcknowledgedKey, 0) != sizeof(uint32_t)) {
     return false;
   }
-  FFat.remove(kBackupPath);
-  if (!FFat.rename(kJournalPath, kBackupPath)) {
+  CHECKIT_PASSAGE_FS.remove(kBackupPath);
+  if (!CHECKIT_PASSAGE_FS.rename(kJournalPath, kBackupPath)) {
     return false;
   }
-  if (!FFat.rename(kTemporaryPath, kJournalPath)) {
-    FFat.rename(kBackupPath, kJournalPath);
+  if (!CHECKIT_PASSAGE_FS.rename(kTemporaryPath, kJournalPath)) {
+    CHECKIT_PASSAGE_FS.rename(kBackupPath, kJournalPath);
     return false;
   }
-  FFat.remove(kBackupPath);
+  CHECKIT_PASSAGE_FS.remove(kBackupPath);
   fileBytes_ -= acknowledgedOffset_;
   acknowledgedOffset_ = 0;
   refreshCapacity();

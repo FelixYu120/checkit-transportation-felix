@@ -1,5 +1,9 @@
 # V2 firmware
 
+OTA follows Occupancy's device protocol. See [OTA_NOTES.md](OTA_NOTES.md) for
+the deployed Supabase backend, release process and initial USB bootstrap.
+The dedicated Traffic service is deployed; device OTA testing is deferred.
+
 This directory contains the restored ESP32-S3 / LILYGO T-SIM7080-S3 and
 HLK-LD2451 firmware. PlatformIO targets are defined in `platformio.ini`.
 
@@ -37,6 +41,29 @@ pio run -e radar_node
 pio run -e flash_node
 pio test -e native
 ```
+
+
+## SIM7080G board heartbeat
+
+Use `pio run -e radar_node_sim7080g` for the LILYGO T-SIM7080G-S3 H606.
+The firmware turns on the onboard blue LED during startup and
+then flashes it for 100 ms every five seconds from the main loop (100 ms on,
+4900 ms off; nominal 2% duty cycle during normal operation).
+This uses the AXP2101 PMU on I2C SDA15/SCL7, after checking chip ID and reading
+back each LED-register write. It changes only register 0x69; regulator voltages,
+power rails and battery-charge settings are preserved. The blue light now
+indicates firmware execution rather than charging. Red modem indicators retain
+their modem-controlled behavior.
+
+Serial prints `[BOARD LED] AXP2101 verified` at startup and a verified
+heartbeat/transition count every ten seconds. An absent PMU or I2C/readback
+failure is reported explicitly. If communication fails, the firmware retries
+PMU initialization every two seconds and restores the heartbeat automatically.
+This also recovers from a temporarily unavailable PMU during startup. USB and
+battery presence are logged at initialization. This target has its own OTA build identity,
+`radar_node_sim7080g`, and uses saved Wi-Fi provisioning. The SIM7670G LTE driver
+is not used for a SIM7080G board. A heartbeat confirms the main loop runs;
+radar detection, Internet connectivity and OTA success are separate checks.
 
 ## Radar reader with display-only addon
 
@@ -239,6 +266,14 @@ be verified at commissioning; a successful build alone does not prove them.
 
 ## Integrated Lonely Binary mph sign
 
+For the classic ESP32-WROOM board with 4 MB flash, build and upload
+`radar_node_esp32`. This is the full radar/display firmware; the separate
+`lonely_binary_bench_esp32` target only cycles display patterns. The classic
+target uses radar UART RX=16/TX=17 and display DATA=25/LATCH=26/CLOCK=27.
+Its 4 MB partition table reserves 2 MB for one application and the remaining
+data space for the FAT passage journal; it has no second OTA application slot.
+Do not select a XIAO C5, S3, or cellular target for this classic ESP32 chip.
+
 The normal `radar_node` image follows the logistics app's saved operating mode,
 speed thresholds, Wi-Fi credentials, sensor identity and cloud configuration.
 `radar_warning` drives the local Lonely Binary sign alongside the existing
@@ -254,17 +289,14 @@ first representable over-limit reading is 4 km/h, displayed as 2 mph. App
 configuration does not update just by editing `CheckItSecrets.h`: existing saved
 credentials/mode take precedence.
 
-**Legacy `radar_node` logistics-app compatibility gap:** `ProvisioningManager` in this repo
-exposes Espressif Security 1 and the protected `checkit-config` JSON endpoint
-(schema 2). The current `/Users/himan/Desktop/logistic-app` installation flow
-instead uses encrypted BLE GATT service `71d10001-6e7b-4b7d-9f35-3bb4ecb1c101`,
-protected command/response characteristics, individual `SET key=value` commands,
-and `COMMIT` (see `App.tsx` and `src/transportationSetupBle.ts` in that app).
-Those protocols are incompatible even though both use the `CheckIt-Setup-*`
-name. The current app cannot commission that legacy `radar_node` image.
-Use `radar_connected`, which implements the app’s current GATT protocol.
-Its manufacturing QR fallback also has a different identity/pairing/peer
-contract; do not treat that as an interchangeable workaround.
+`radar_node`, `radar_node_esp32`, and `radar_node_cell` use Espressif Security 1
+with protected `checkit-config` (schema 2) and `checkit-wifi` endpoints. The
+Field Teams app in this workspace supports that native provisioning flow.
+`radar_connected` uses a separate encrypted GATT command/response protocol.
+An older app that only supports that GATT protocol cannot commission an
+Espressif provisioning image, even when both advertise `CheckIt-Setup-*` names.
+The manufacturing QR fallback also has a different identity/pairing/peer
+contract and is not an interchangeable setup method.
 
 `radar_display_test` contains neither app setup protocol nor cloud upload.
 Its Wi-Fi is a standalone local dashboard, not logistics-app provisioning.
@@ -275,6 +307,15 @@ BLE setup is off on a provisioned device. An intentional administrative setup
 reset uses the existing authenticated `/api/admin/reset-provisioning` endpoint;
 this removes saved deployment/network settings, preserves the passage journal,
 and reopens BLE setup. Uploading the new image does not perform that reset.
+
+Field Teams removal also queues a cloud reset for the exact sensor ID. The
+cloud worker checks that request over the configured Wi-Fi or LTE transport
+every 10 seconds after network time is ready. It clears the saved deployment
+and restarts into password-protected BLE setup only after a verified HTTPS
+200 response explicitly identifies this sensor as removed. Missing records,
+network errors, and responses for another sensor never reset an installation.
+Keep a deleted radar powered and online until it reappears in the setup scan;
+an offline radar receives its queued reset after it reconnects.
 
 The display warning filter requires three associated returns spanning at least
 200 ms, SNR >=4, known direction, and the existing distance/angle gates. Successive
