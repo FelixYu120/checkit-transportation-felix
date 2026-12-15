@@ -6,7 +6,7 @@ import supabase from '../helper/SupabaseClients';
 import ProfileModal from './ProfileModal';
 import ProfileAvatar from './ProfileAvatar';
 import { fetchCurrentProfile } from './ProfileData.js';
-import { PROFILE_UPDATED_EVENT } from './ProfilePhoto.js';
+import { PROFILE_UPDATED_EVENT, clearProfilePhotoCache } from './ProfilePhoto.js';
 import { signOutAccount } from '../authentication/signOut.js';
 
 const ProfileDropdown = () => {
@@ -17,17 +17,39 @@ const ProfileDropdown = () => {
   const signOutPending = useRef(false);
   useEffect(() => {
     let active = true;
+    let version = 0;
+    let authTick;
     const load = async () => {
       if (!supabase) return;
+      const request = ++version;
       try {
         const result = await fetchCurrentProfile(supabase);
-        if (active) setProfile(result.profile);
-      } catch { if (active) setProfile({}); }
+        if (active && request === version) setProfile(result.profile);
+      } catch { if (active && request === version) setProfile({}); }
     };
-    load();
-    window.addEventListener(PROFILE_UPDATED_EVENT, load);
-    const timer = window.setInterval(load, 45 * 60 * 1000);
-    return () => { active = false; window.removeEventListener(PROFILE_UPDATED_EVENT, load); window.clearInterval(timer); };
+    const refresh = () => { if (document.visibilityState !== 'hidden') void load(); };
+    void load();
+    window.addEventListener(PROFILE_UPDATED_EVENT, refresh);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    // Another CheckIt app can update the same canonical profile and photo.
+    const timer = window.setInterval(refresh, 60000);
+    const { data: authListener } = supabase?.auth.onAuthStateChange((event) => {
+      if (!active) return;
+      if (event === 'SIGNED_OUT') { ++version; clearProfilePhotoCache(); setProfile({}); }
+      else if (event !== 'INITIAL_SESSION') {
+        window.clearTimeout(authTick);
+        authTick = window.setTimeout(refresh, 0);
+      }
+    }) || {};
+    return () => {
+      active = false; ++version;
+      window.removeEventListener(PROFILE_UPDATED_EVENT, refresh);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      window.clearInterval(timer); window.clearTimeout(authTick);
+      authListener?.subscription?.unsubscribe();
+    };
   }, []);
   const dropdownRef = useRef(null);
   const [modalState, setModalState] = useState({ isOpen: false, mode: 'view' });

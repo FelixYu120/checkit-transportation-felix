@@ -43,7 +43,7 @@ export const fetchCurrentProfile = async (client, { includeRoom = false } = {}) 
       result = await client.from('profile').select('*').eq('id', user.id).maybeSingle();
     }
     if (result.error) throw result.error;
-    const [profile] = await withProfilePhotos(client, [createProfileView(user, result.data)]);
+    const [profile] = await withProfilePhotos(client, [createProfileView(user, result.data)], { viewerId: user.id });
     return { profile, error: null };
   } catch (error) {
     return { profile: identity, error };
