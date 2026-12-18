@@ -12,6 +12,7 @@ uint16_t crc16Ccitt(const uint8_t *data, size_t length) {
           : static_cast<uint16_t>(crc << 1);
     }
   }
+  
   return crc;
 }
 
