@@ -211,9 +211,10 @@ bool CloudTelemetry::configurationReady() const {
       strncmp(config_.projectUrl, "https://", 8) == 0;
 }
 
-bool CloudTelemetry::begin() {
-  storageReady_ = passageJournal_.begin();
-  if (!storageReady_) {
+bool CloudTelemetry::begin(bool setupOnly) {
+  setupOnly_ = setupOnly;
+  storageReady_ = !setupOnly && passageJournal_.begin();
+  if (!setupOnly && !storageReady_) {
     Serial.println(
         "[STORAGE] durable passage journal unavailable; completed tracks "
         "will be held in RAM and retried instead of silently discarded");
@@ -228,7 +229,7 @@ bool CloudTelemetry::begin() {
   }
 
   queue_ = xQueueCreate(
-      CHECKIT_CLOUD_QUEUE_DEPTH,
+      setupOnly ? 1 : CHECKIT_CLOUD_QUEUE_DEPTH,
       sizeof(CloudPassage));
   if (queue_ == nullptr) {
     Serial.println("[CLOUD] disabled: queue allocation failed");
@@ -491,11 +492,11 @@ void CloudTelemetry::run() {
       }
     }
 #endif
-    trackQuietCoverage();
+    if (!setupOnly_) trackQuietCoverage();
     const uint32_t nowMs = millis();
-    const bool manualUpload = consumeUploadRequest();
+    const bool manualUpload = !setupOnly_ && consumeUploadRequest();
     const bool manualHealth = consumeHealthRequest();
-    const bool automaticUpload = uploadSchedule_.automaticDue(nowMs);
+    const bool automaticUpload = !setupOnly_ && uploadSchedule_.automaticDue(nowMs);
     if (automaticUpload || manualUpload) {
       stageDirtySummaries();
       if (automaticUpload) {
@@ -544,7 +545,7 @@ void CloudTelemetry::run() {
       }
     }
 
-    if (!removed && healthReady &&
+    if (!setupOnly_ && !removed && healthReady &&
         static_cast<int32_t>(millis() - nextRegistrationCheckMs) >= 0) {
       removed = registrationRemoved();
       nextRegistrationCheckMs = millis() + CHECKIT_CLOUD_REGISTRATION_CHECK_MS;
@@ -556,11 +557,11 @@ void CloudTelemetry::run() {
       }
     }
 
-    if (!removed && healthReady) {
+    if (!setupOnly_ && !removed && healthReady) {
       otaManager_.tick(config_.sensorId, config_.projectUrl);
     }
 
-    if (!removed && uploadSchedule_.attemptDue(nowMs)) {
+    if (!setupOnly_ && !removed && uploadSchedule_.attemptDue(nowMs)) {
       bool success =
           passageJournal_.pendingCount() == 0 && pendingSummaryCount_ == 0;
       if (!success &&
@@ -969,6 +970,10 @@ String CloudTelemetry::buildHealthPayload(
   json += static_cast<unsigned int>(snapshot.resetReason);
   json += F(",\"provisioned\":");
   json += snapshot.provisioned ? F("true") : F("false");
+  json += F(",\"setup_transaction_id\":");
+  appendJsonString(json, snapshot.setupTransactionId);
+  json += F(",\"setup_pending\":");
+  json += snapshot.setupPending ? F("true") : F("false");
   json += F(",\"ble_active\":");
   json += snapshot.bleActive ? F("true") : F("false");
   json += F(",\"model_version\":");

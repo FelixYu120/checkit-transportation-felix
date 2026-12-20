@@ -10,6 +10,7 @@
 #include "ConfigurationTransfer.h"
 #include "OperatingMode.h"
 #include "WifiCredentialCheck.h"
+#include "SetupConfirmation.h"
 
 struct cJSON;
 
@@ -64,6 +65,16 @@ class ProvisioningManager {
   ProvisioningState state() const;
   bool provisioned() const;
   bool bleActive() const;
+  bool confirmationPending() const { return confirmation_.pending() && !state_.provisioned; }
+  const char *setupTransactionId() const { return confirmation_.id(); }
+  bool checkingDraftConnectivity() const { return confirmationPending() && draftConnectivityBoot_; }
+  bool wifiCheckOwnsStation() {
+    portENTER_CRITICAL(&wifiCheckMux_);
+    const bool owns = wifiCheck_.status() != WifiCheckStatus::IDLE;
+    portEXIT_CRITICAL(&wifiCheckMux_);
+    return owns;
+  }
+  void confirmCloudConnectivity(bool success) { if (draftConnectivityBoot_) confirmation_.cloudResult(success); }
 
   bool adminTokenMatches(const String &candidate) const;
   bool requestSetupReset(uint32_t nowMs);
@@ -82,7 +93,10 @@ class ProvisioningManager {
       const cJSON *root,
       ProvisioningSettings &parsed,
       OperatingMode &parsedOperatingMode) const;
-  bool commitIfReady();
+  bool stageIfReady();
+  bool saveDraft();
+  bool loadDraft();
+  bool discardDraft();
   void handleArduinoEvent(const arduino_event_t &event);
   static void onArduinoEvent(arduino_event_t *event);
   void updateWifiCheck(uint32_t nowMs);
@@ -125,6 +139,9 @@ class ProvisioningManager {
   bool wifiProvisioned_;
   char setupPop_[7];
   WifiCredentialCheck wifiCheck_;
+  SetupConfirmation confirmation_;
+  char lastConfirmedId_[25]{};
+  bool draftConnectivityBoot_ = false;
   portMUX_TYPE wifiCheckMux_ = portMUX_INITIALIZER_UNLOCKED;
   bool wifiCheckEndpointRegistered_ = false;
   bool wifiCheckDisconnectRequested_ = false;

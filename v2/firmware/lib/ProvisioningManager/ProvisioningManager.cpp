@@ -4,6 +4,7 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <math.h>
+#include <initializer_list>
 #include <memory>
 #include <new>
 #include <stdlib.h>
@@ -20,6 +21,10 @@ constexpr char kChecksumKey[] = "crc";
 constexpr char kOperatingModeKey[] = "mode";
 constexpr char kProvisionedKey[] = "provisioned";
 constexpr char kForceSetupKey[] = "force-setup";
+constexpr char kDraftKey[] = "setup-draft";
+constexpr char kDraftCrcKey[] = "setup-crc";
+constexpr char kDraftModeKey[] = "setup-mode";
+constexpr char kDraftIdKey[] = "setup-id";
 constexpr uint32_t kRestartDelayMs = 1200UL;
 constexpr size_t kConfigPacketBytes = 200;
 constexpr char kConfigEndpoint[] = "checkit-config";
@@ -309,7 +314,43 @@ bool ProvisioningManager::clearStoredForSetup() {
       operatingModeCleared &&
       preferences_.putBool(kProvisionedKey, false) == sizeof(uint8_t) &&
       preferences_.putBool(kForceSetupKey, true) == sizeof(uint8_t);
-  return cleared;
+  return cleared && discardDraft();
+}
+
+bool ProvisioningManager::saveDraft() {
+  // Publish the draft identifier last. An interrupted write cannot become a
+  // committed deployment, and an invalid/incomplete draft is ignored at boot.
+  preferences_.remove(kDraftIdKey);
+  return preferences_.putBytes(kDraftKey, &draftSettings_, sizeof(draftSettings_)) == sizeof(draftSettings_) &&
+      preferences_.putULong(kDraftCrcKey, checksum(draftSettings_)) == sizeof(uint32_t) &&
+      preferences_.putUChar(kDraftModeKey, static_cast<uint8_t>(draftOperatingMode_)) == sizeof(uint8_t) &&
+      preferences_.putString(kDraftIdKey, confirmation_.id()) == strlen(confirmation_.id());
+}
+
+bool ProvisioningManager::loadDraft() {
+  const String id = preferences_.getString(kDraftIdKey, "");
+  if (!SetupConfirmation::validId(id.c_str()) ||
+      preferences_.getBytesLength(kDraftKey) != sizeof(settings_)) return false;
+  ProvisioningSettings draft{};
+  if (preferences_.getBytes(kDraftKey, &draft, sizeof(draft)) != sizeof(draft) ||
+      preferences_.getULong(kDraftCrcKey, 0) != checksum(draft)) return false;
+  String error;
+  const auto mode = static_cast<OperatingMode>(preferences_.getUChar(kDraftModeKey, 255));
+  if (!validate(draft, error) || !operatingModeIsPersistable(mode)) return false;
+  settings_ = draft;
+  operatingMode_ = mode;
+  draftConnectivityBoot_ = true;
+  return confirmation_.restore(id.c_str(), millis());
+}
+
+bool ProvisioningManager::discardDraft() {
+  bool ok = true;
+  for (const char *key : {kDraftKey, kDraftCrcKey, kDraftModeKey})
+    if (preferences_.isKey(key) && !preferences_.remove(key)) ok = false;
+  if (ok && preferences_.isKey(kDraftIdKey) && !preferences_.remove(kDraftIdKey)) ok = false;
+  if (ok) confirmation_.reset();
+  if (ok) draftConnectivityBoot_ = false;
+  return ok;
 }
 
 bool ProvisioningManager::startBle(uint32_t setupPin) {
@@ -398,7 +439,14 @@ bool ProvisioningManager::begin(
     return false;
   }
 
-  const bool forceSetup = preferences_.getBool(kForceSetupKey, false);
+  const bool hasDraft = preferences_.isKey(kDraftIdKey);
+  const bool forceSetup = preferences_.getBool(kForceSetupKey, false) || hasDraft;
+  // A draft takes precedence over any interrupted final write.
+  if (loadDraft()) {
+    state_.provisioned = false;
+    Serial.println("[SETUP] pending installation restored; Bluetooth remains available until explicit confirmation");
+    return !useEspressifBle || startBle(setupPin);
+  }
   if (!forceSetup && loadStored()) {
     Serial.printf(
         "[SETUP] locked configuration loaded sensor=%s name=%s\n",
@@ -454,7 +502,7 @@ const ProvisioningSettings &ProvisioningManager::settings() const {
 }
 
 OperatingMode ProvisioningManager::operatingMode() const {
-  return operatingMode_;
+  return state_.provisioned ? operatingMode_ : OperatingMode::ROADSIDE_OBSERVATION;
 }
 
 ProvisioningState ProvisioningManager::state() const {
@@ -576,19 +624,15 @@ bool ProvisioningManager::parseConfigPayload(
   return valid;
 }
 
-bool ProvisioningManager::commitIfReady() {
+bool ProvisioningManager::stageIfReady() {
   if (!customConfigReceived_ || !wifiCredentialsReceived_ ||
       !wifiProvisioned_ || state_.restartPending) {
     return false;
   }
-  settings_ = draftSettings_;
-  operatingMode_ = draftOperatingMode_;
-  if (!saveStored()) {
-    return false;
-  }
-  restartAtMs_ = millis() + kRestartDelayMs;
-  state_.restartPending = true;
-  Serial.println("[SETUP] secure configuration committed; restarting");
+  // The app must explicitly prepare this draft after reading Wi-Fi success.
+  // Neither persistence nor restart is authorized by a Wi-Fi event.
+  confirmation_.networkResult(true);
+  Serial.println("[SETUP] configuration and Wi-Fi ready; awaiting installer confirmation");
   return true;
 }
 
@@ -641,10 +685,11 @@ void ProvisioningManager::handleArduinoEvent(
     case ARDUINO_EVENT_PROV_CRED_SUCCESS:
       wifiProvisioned_ = true;
       Serial.println("[SETUP] Wi-Fi joined during Bluetooth provisioning");
-      commitIfReady();
+      stageIfReady();
       break;
     case ARDUINO_EVENT_PROV_CRED_FAIL:
       wifiProvisioned_ = false;
+      confirmation_.networkResult(false);
       wifiProvisioningNeedsReset_ = true;
       Serial.println(event.event_info.prov_fail_reason == WIFI_PROV_STA_AUTH_ERROR
           ? "[SETUP] Wi-Fi authentication failed"
@@ -768,6 +813,65 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
   const size_t length = static_cast<size_t>(inputLength);
   Json root(cJSON_ParseWithLength(reinterpret_cast<const char *>(input), length),
            cJSON_Delete);
+  const cJSON *action = jsonItem(root.get(), "setupAction");
+  if (cJSON_IsString(action)) {
+    char id[25]{};
+    const bool recentConfirmation = manager->state_.provisioned && manager->state_.restartPending &&
+        manager->lastConfirmedId_[0];
+    if (!readString(root.get(), "setupTransactionId", id, sizeof(id)) ||
+        (!manager->confirmation_.matches(id) &&
+         !(recentConfirmation && strcmp(id, manager->lastConfirmedId_) == 0))) {
+      return setResponse("{\"ok\":false,\"error\":\"setup_attempt_mismatch\"}", output, outputLength) ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+    // Allocate the acknowledgement before any durable decision. Low memory
+    // must not turn an accepted deployment into a missing-ACK failure.
+    auto *response = static_cast<uint8_t *>(malloc(160));
+    if (!response) return ESP_ERR_NO_MEM;
+    const char *state = nullptr;
+    if (strcmp(action->valuestring, "prepare") == 0 && !manager->state_.provisioned &&
+        manager->customConfigReceived_ && manager->wifiCredentialsReceived_ && manager->wifiProvisioned_ &&
+        manager->confirmation_.prepare(id) && manager->saveDraft()) {
+      state = "pending_confirmation";
+      // Wait for the app to read the prepare ACK before the connectivity boot.
+      manager->restartAtMs_ = millis() + 5000;
+      manager->state_.restartPending = true;
+    } else if (strcmp(action->valuestring, "confirm") == 0 && recentConfirmation) {
+      state = "confirmed"; // An acknowledgement retry is idempotent.
+    } else if (strcmp(action->valuestring, "confirm") == 0 && manager->confirmation_.canConfirm(id, millis())) {
+      if (manager->saveStored() && manager->discardDraft()) {
+        strcpy(manager->lastConfirmedId_, id);
+        state = "confirmed";
+        // Retain authenticated BLE briefly for an ACK retry or cancellation.
+        manager->restartAtMs_ = millis() + 30000;
+        manager->state_.restartPending = true;
+      } else {
+        manager->state_.provisioned = false;
+        manager->preferences_.putBool(kProvisionedKey, false);
+      }
+    } else if (strcmp(action->valuestring, "abort") == 0 &&
+        (!manager->state_.provisioned || (recentConfirmation && manager->clearStoredForSetup())) && manager->discardDraft()) {
+      state = "aborted";
+      manager->state_.provisioned = false;
+      memset(manager->lastConfirmedId_, 0, sizeof(manager->lastConfirmedId_));
+      manager->restartAtMs_ = millis() + 1200;
+      manager->state_.restartPending = true;
+    }
+    if (!state) {
+      free(response);
+      return setResponse("{\"ok\":false,\"error\":\"setup_not_ready\"}", output, outputLength) ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+    *outputLength = snprintf(reinterpret_cast<char *>(response), 160,
+        "{\"ok\":true,\"state\":\"%s\",\"setupTransactionId\":\"%s\"}", state, id);
+    *output = response;
+    return ESP_OK;
+  }
+  if (manager->state_.provisioned || manager->state_.restartPending)
+    return setResponse("{\"ok\":false,\"error\":\"setup_decision_in_progress\"}", output, outputLength) ? ESP_OK : ESP_ERR_NO_MEM;
+  const bool replacePendingConnection = manager->confirmation_.pending();
+  manager->confirmation_.reset();
+  manager->draftConnectivityBoot_ = false;
+  WiFi.setAutoReconnect(false);
+  if (replacePendingConnection) esp_wifi_disconnect();
   ConfigurationTransfer &transfer = manager->configurationTransfer_;
   manager->customConfigReceived_ = false;
   const cJSON *transferId = jsonItem(root.get(), "transferId");
@@ -840,12 +944,16 @@ esp_err_t ProvisioningManager::onConfigEndpoint(
 
   manager->draftSettings_ = *parsed;
   manager->draftOperatingMode_ = parsedOperatingMode;
+  char transactionId[25]{};
+  if (!readString(root.get(), "setupTransactionId", transactionId, sizeof(transactionId)) ||
+      !manager->confirmation_.begin(transactionId, millis())) {
+    return setResponse("{\"ok\":false,\"error\":\"confirmation_protocol_required\"}", output, outputLength) ? ESP_OK : ESP_ERR_NO_MEM;
+  }
   manager->customConfigReceived_ = true;
+  manager->draftConnectivityBoot_ = false;
   Serial.println("[SETUP] Configuration accepted");
-  const bool committed = manager->commitIfReady();
-  const char *response = committed
-      ? "{\"ok\":true,\"state\":\"saved\"}"
-      : "{\"ok\":true,\"state\":\"awaiting_network\"}";
+  char response[160];
+  snprintf(response, sizeof(response), "{\"ok\":true,\"state\":\"awaiting_network_confirmation\",\"setupTransactionId\":\"%s\"}", transactionId);
   if (!setResponse(response, output, outputLength)) {
     return ESP_ERR_NO_MEM;
   }
@@ -878,6 +986,13 @@ void ProvisioningManager::stopBle() {
 }
 
 void ProvisioningManager::update(uint32_t nowMs) {
+  if (!state_.provisioned && confirmation_.expired(nowMs) && !state_.restartPending) {
+    if (discardDraft()) {
+      restartAtMs_ = nowMs + 1200;
+      state_.restartPending = true;
+      Serial.println("[SETUP] confirmation expired; returning to editable setup");
+    }
+  }
   if (state_.bleActive && !state_.provisioned && !state_.restartPending) updateWifiCheck(nowMs);
   if (state_.restartPending &&
       static_cast<int32_t>(nowMs - restartAtMs_) >= 0) {

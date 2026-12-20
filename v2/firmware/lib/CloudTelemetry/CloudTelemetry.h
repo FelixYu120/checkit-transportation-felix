@@ -28,6 +28,7 @@ struct CloudTelemetryConfig {
 struct CloudHealthSnapshot {
   char deviceName[32];
   char wifiSsid[33];
+  char setupTransactionId[25];
   uint32_t bootId;
   uint32_t uptimeMs;
   uint32_t radarFrameCount;
@@ -45,6 +46,7 @@ struct CloudHealthSnapshot {
   uint8_t resetReason;
   bool radarActive;
   bool provisioned;
+  bool setupPending;
   bool bleActive;
 };
 
@@ -83,7 +85,7 @@ class CloudTelemetry {
   // Initializes durable storage first. Returns true in storage-only mode when
   // credentials are absent; enabled() separately reports whether the HTTPS
   // task is configured. The radar warning path remains operational either way.
-  bool begin();
+  bool begin(bool setupOnly = false);
   bool enabled() const;
   bool storageReady() const;
   bool enqueue(const CloudPassage &passage);
@@ -170,6 +172,7 @@ class CloudTelemetry {
   TaskHandle_t task_;
   bool enabled_;
   bool storageReady_;
+  bool setupOnly_ = false;
   bool uploadRequested_;
   bool healthUploadRequested_;
   bool setupResetRequested_;

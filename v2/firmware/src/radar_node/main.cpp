@@ -579,7 +579,7 @@ bool connectInternetWiFi() {
   Serial.println("[CLOUD] Wi-Fi upload disabled at compile time");
   return false;
 #else
-  if (!provisioningManager.provisioned() ||
+  if ((!provisioningManager.provisioned() && !provisioningManager.confirmationPending()) ||
       !hasConfiguredValue(internetWifiSsid())) {
     Serial.println(
         "[CLOUD] Internet Wi-Fi not configured; local AP remains available");
@@ -645,12 +645,13 @@ bool connectInternetWiFi() {
 }
 
 void maintainInternetWiFi(uint32_t nowMs) {
+  if (provisioningManager.bleActive() && provisioningManager.wifiCheckOwnsStation()) return;
 #if CHECKIT_CELLULAR
   (void)nowMs;
   return;
 #endif
 #if CHECKIT_ENABLE_CLOUD_UPLOAD
-  if (!provisioningManager.provisioned() ||
+  if ((!provisioningManager.provisioned() && !provisioningManager.confirmationPending()) ||
       !hasConfiguredValue(internetWifiSsid())) {
     resetInternetWiFiRecoveryState();
     return;
@@ -749,6 +750,13 @@ bool setupEspNow() {
   // Espressif BLE provisioning owns the station interface until it commits
   // Wi-Fi credentials and restarts the node.
   if (provisioningManager.bleActive()) {
+    if (provisioningManager.confirmationPending()) {
+      sntp_set_time_sync_notification_cb(onNetworkTimeSynchronized);
+      WiFi.onEvent(onInternetWiFiEvent);
+      connectInternetWiFi();
+      Serial.println("[SETUP] checking cloud connectivity; Bluetooth setup remains available");
+      return true;
+    }
     Serial.println("[SETUP] BLE provisioning controls Wi-Fi until restart");
     return true;
   }
@@ -1570,6 +1578,8 @@ void updateCloudHealth(uint32_t nowMs) {
   snapshot.radarActive = hasValidRadarFrame &&
       frameAgeMs <= CHECKIT_RADAR_ACTIVE_TIMEOUT_MS;
   snapshot.provisioned = provisioningManager.provisioned();
+  snapshot.setupPending = provisioningManager.checkingDraftConnectivity();
+  snprintf(snapshot.setupTransactionId, sizeof(snapshot.setupTransactionId), "%s", provisioningManager.setupTransactionId());
   snapshot.bleActive = provisioningManager.bleActive();
   cloudTelemetry.updateHealth(snapshot);
 }
@@ -2245,7 +2255,7 @@ void setup() {
   // Classic ESP32 has no PSRAM: during BLE setup there is not enough heap for
   // the dashboard and uploader as well. The node restarts after setup commits,
   // so both start normally on the next boot.
-  if (provisioningManager.bleActive()) {
+  if (provisioningManager.bleActive() && !provisioningManager.confirmationPending()) {
     CHECKIT_PASSAGE_FS.end();  // journal is unused until setup commits and the node restarts
     Serial.printf(
         "[SETUP] setup mode: dashboard/uploader deferred until after setup; heap free=%u largest=%u\n",
@@ -2254,8 +2264,8 @@ void setup() {
   } else
 #endif
   {
-    setupRadarWeb();
-    cloudTelemetry.begin();
+    if (!provisioningManager.confirmationPending()) setupRadarWeb();
+    cloudTelemetry.begin(provisioningManager.confirmationPending());
   }
 #if CHECKIT_ENABLE_REFERENCE_RADAR
   referenceTelemetry.begin();
@@ -2282,6 +2292,11 @@ void setup() {
 }
 
 void loop() {
+  if (provisioningManager.confirmationPending()) {
+    const auto connectivity = cloudTelemetry.stats();
+    provisioningManager.confirmCloudConnectivity(connectivity.uploadedHealthReports > 0 &&
+        connectivity.lastHttpStatus >= 200 && connectivity.lastHttpStatus < 300);
+  }
   const uint32_t nowMs = millis();
   boardStatusLed.update(nowMs);
   static uint32_t lastSpeedDisplayRefreshMs = 0;
