@@ -19,6 +19,7 @@ enum MessageType : uint8_t {
   MSG_ACK = 4
 };
 
+
 enum MessageFlags : uint8_t {
   FLAG_NONE = 0,
   FLAG_RADAR_ALARM = 1 << 0,
