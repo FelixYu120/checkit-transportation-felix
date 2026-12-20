@@ -76,7 +76,7 @@ async function loadComponent(name) {
     else if (specifier === './signOut.js') target = new URL('./signOut.js', import.meta.url).href;
     else if (specifier === './ProfileModal' || specifier === './ProfileAvatar') target = asModule('export default function ProfileFixture(){ return null; }');
     else if (specifier === './ProfileData.js') target = asModule('export const fetchCurrentProfile=async()=>({profile:{id:"signed-in-user",full_name:"Example User"}});');
-    else if (specifier === './ProfilePhoto.js') target = asModule('export const PROFILE_UPDATED_EVENT="profile-fixture-updated";');
+    else if (specifier === './ProfilePhoto.js') target = asModule('export const PROFILE_UPDATED_EVENT="profile-fixture-updated"; export const clearProfilePhotoCache=()=>{};');
     else if (specifier.endsWith('/authentication/signOut.js')) target = new URL('./signOut.js', import.meta.url).href;
     else if (specifier.includes('SupabaseClients')) target = asModule('export default globalThis.__authFormTest.client;');
     else if (specifier === 'react-router-dom') target = asModule(`import React from ${JSON.stringify(reactUrl)}; const navigate=(path,options)=>{globalThis.__authFormTest.navigations.push(path);globalThis.__authFormTest.navigationOptions?.push(options);}; export const useNavigate=()=>navigate; export const Link=props=>React.createElement('a',props);`);
