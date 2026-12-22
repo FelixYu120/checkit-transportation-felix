@@ -148,12 +148,12 @@ test('clicking an open area from a child page selects its overview and still col
 
 test('CheckIt admins return to the institute directory through a back link', async () => {
   await mount();
-  assert.equal(link('Back to locations').getAttribute('href'), '/institutes');
-  assert.equal(link('Back to locations').textContent.trim(), '', 'the back link is icon-only');
+  assert.equal(link('Back to system admin').getAttribute('href'), '/institutes');
+  assert.equal(link('Back to system admin').textContent.trim(), '', 'the back link is icon-only');
   assert.equal(link('Institute B'), undefined);
 });
 for (const role of ['admin', 'viewer', 'field_operator', 'checkit_field_operator']) test(`${role} has no institute-directory back link`, async () => {
   await mount(undefined, role);
-  assert.equal(link('Back to locations'), undefined);
+  assert.equal(link('Back to system admin'), undefined);
   assert.equal(link('Institute B'), undefined);
 });

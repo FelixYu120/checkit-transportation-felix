@@ -317,7 +317,6 @@ export default function TrafficSensorMap({ embedded = false, instituteId, sensor
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sensors' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sensor_health' }, refresh)
       .subscribe();
-    window.addEventListener('focus', refresh);
     const selectionChanged = () => {
       clearHover();
       previousSelection = '';
@@ -331,7 +330,6 @@ export default function TrafficSensorMap({ embedded = false, instituteId, sensor
     return () => {
       disposed = true;
       clearInterval(interval);
-      window.removeEventListener('focus', refresh);
       container.removeEventListener('sensor-selection', selectionChanged);
       container.removeEventListener('sensor-filter', updateOverview);
       container.removeEventListener('pointerleave', clearHover);

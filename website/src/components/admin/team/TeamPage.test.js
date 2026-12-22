@@ -218,19 +218,22 @@ test('a rejected role save preserves the existing role and allows retry', async 
   assert.deepEqual(fixture.inviteCalls,[{email:'emily@example.test',role:'field_operator'}]);
 });
 
-test('late directory responses cannot undo a confirmed role change', async () => {
+test('switching browser tabs preserves unsaved member edits without reloading the directory', async () => {
   await mount();
   await click('[aria-label="View details for Emily Thompson"]');
-  let release;
-  fixture.directoryGate=new Promise(resolve=>{release=resolve;});
-  try {
-    await act(async()=>window.dispatchEvent(new dom.window.Event('focus')));
-    await selectRole(customOperator);
-    await submitRole();
-    await act(async()=>release());
-    assert.equal(document.querySelector('[aria-label="View details for Emily Thompson"] .roleBadge').textContent,'Field Operator');
-    assert.equal(document.getElementById('team-member-role').value,customOperator);
-  } finally { release(); }
+  await selectRole(customOperator);
+  const dialog = document.querySelector('.memberDetailsDialog');
+  const loadedCalls = fixture.loads;
+  await act(async () => {
+    window.dispatchEvent(new dom.window.Event('blur'));
+    document.dispatchEvent(new dom.window.Event('visibilitychange'));
+    window.dispatchEvent(new dom.window.Event('focus'));
+  });
+  assert.equal(fixture.loads, loadedCalls);
+  assert.equal(document.querySelector('.memberDetailsDialog'), dialog);
+  assert.equal(document.getElementById('team-member-role').value, customOperator);
+  await submitRole();
+  assert.equal(document.querySelector('[aria-label="View details for Emily Thompson"] .roleBadge').textContent, 'Field Operator');
 });
 
 test('self, protected admins, and pending removals have no role editor for institution admins', async () => {
@@ -770,6 +773,10 @@ test('pending signup and awaiting first sign-in have distinct card and member st
  assert.ok(document.querySelector('.resendInviteButton'));
  fixture.members[1].invitation_pending=false;fixture.members[1].access_status='awaiting_sign_in';
  await act(async()=>window.dispatchEvent(new window.Event('focus')));
+ assert.equal(document.querySelector('.memberInvitationStatus').textContent,'Pending invite');
+ await act(async()=>root.unmount());
+ await mount();
+ await click('[aria-label="View details for Emily Thompson"]');
  await until(()=>document.querySelector('.invitationBadge')?.textContent==='Awaiting sign-in');
  assert.equal(document.querySelector('.memberInvitationStatus').textContent,'Awaiting sign-in');
  assert.equal(document.querySelector('.resendInviteButton'),null);
@@ -1284,8 +1291,10 @@ test('a group filter resets when its last visible member is removed', async () =
   await mount();
   await changeControl('[aria-label="Filter by group"]', 'Research');
   assert.equal(document.querySelectorAll('.memberCard').length, 1);
-  fixture.members = fixture.members.filter(member => member.id !== 'member');
-  await act(async () => window.dispatchEvent(new window.Event('focus')));
+  await click('[aria-label="View details for Emily Thompson"]');
+  await click('.removeFromProfileButton');
+  await enterName('Emily Thompson');
+  await submit();
   await until(() => document.querySelectorAll('.memberCard').length === visibleMemberCount());
   assert.equal(document.querySelector('[aria-label="Filter by group"]').value, '');
   assert.deepEqual([...document.querySelector('[aria-label="Filter by group"]').options].map(option => option.textContent), ['All groups']);
@@ -1644,11 +1653,15 @@ test('unconfigured and unavailable groups use distinct actionable labels',async(
  assert.match(document.querySelector('.inviteGroupField').textContent,/Set locations in Manage groups/);
 });
 
-test('returning to idle Teams refreshes group configuration before the next invite',async()=>{
+test('returning to idle Teams preserves the catalog until the page is reopened',async()=>{
  fixture.groupCatalog=[{id:'facilities',name:'Facilities',institute_id:'institute-a',scope_configured:false,access_mode:'selected',locations:[],editable:true}];
  await mount();
  fixture.groupCatalog=[{...fixture.groupCatalog[0],scope_configured:true,access_mode:'all'}];
  await act(async()=>window.dispatchEvent(new window.Event('focus')));
+ await click('[aria-label="Invite members"]');
+ assert.equal(document.querySelector('[aria-label="Group Facilities"]').disabled,true);
+ await act(async()=>root.unmount());
+ await mount();
  await click('[aria-label="Invite members"]');
  assert.equal(document.querySelector('[aria-label="Group Facilities"]').disabled,false);
  assert.equal(document.querySelector('.inviteGroupField').textContent.includes('locations not set'),false);

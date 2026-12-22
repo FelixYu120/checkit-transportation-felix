@@ -8,7 +8,7 @@ import { transformWithEsbuild } from 'vite';
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://example.test/team', pretendToBeVisual: true });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
 const state = globalThis.__portalVerificationTest = {};
-function reset() { Object.assign(state, { calls: [], gate: null, mfaGate: null, listener: null, navigations: [], ready: true, role: 'admin' }); }
+function reset() { Object.assign(state, { calls: [], gate: null, mfaGate: null, listener: null, navigations: [], suspended: false, archived: false, ready: true, role: 'admin' }); }
 reset();
 state.client = {
   auth: {
@@ -16,7 +16,7 @@ state.client = {
     onAuthStateChange: listener => { state.listener = listener; return { data: { subscription: { unsubscribe() {} } } }; },
   },
   from: () => ({ select() { return this; }, eq() { return this; }, maybeSingle: async () => ({ data: { role: state.role, assigned_institute: 'a' } }) }),
-  rpc: async name => { state.calls.push(name); return { data: state.ready }; },
+  rpc: async name => { state.calls.push(name); return { data: name === 'portal_member_access_status' ? { suspended: state.suspended } : name === 'portal_organization_access_status' ? { archived: state.archived } : state.ready }; },
 };
 const source = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
 const component = source.slice(source.indexOf('function AnalyticsAccessRoute('), source.indexOf('function CheckItAdminRoute('));
@@ -61,4 +61,17 @@ test('a background verification still revokes access after the profile changes',
   await act(async () => window.dispatchEvent(new window.Event('focus')));
   assert.equal(document.querySelector('[data-portal]'), null);
   assert.deepEqual(state.navigations, ['login']);
+});
+
+test('archived organization sessions leave the portal instead of entering onboarding', async () => {
+  state.ready = false; state.archived = true;
+  await mount();
+  assert.equal(document.querySelector('[data-portal]'), null);
+  assert.equal(document.querySelector('[data-redirect]'), null);
+  assert.deepEqual(state.navigations, ['login']);
+});
+
+test('suspended sessions leave the portal before MFA or onboarding, including System Admins', async () => {
+  state.ready=false;state.suspended=true;state.role='checkit_admin';
+  await mount();assert.equal(document.querySelector('[data-portal]'),null);assert.equal(document.querySelector('[data-redirect]'),null);assert.deepEqual(state.navigations,['login']);
 });

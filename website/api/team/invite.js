@@ -230,7 +230,15 @@ export default async function handler(req, res) {
     }
 
     const existingProfile = await getProfileByEmail(email);
+    if (req.body?.resend_profile_id != null) {
+      if (typeof req.body.resend_profile_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.body.resend_profile_id)) return res.status(400).json({ error: 'Choose a valid pending invitation.' });
+      if (existingProfile?.id !== req.body.resend_profile_id || existingProfile.assigned_institute !== req.body.assigned_institute || normalizeRole(existingProfile.role) !== requestedRole) return res.status(409).json({ error: 'This invitation changed. Reload it before resending.' });
+    }
     if (existingProfile?.id) {
+      if (req.body?.new_member_only === true) return res.status(409).json({ error: 'This email already belongs to a member. Manage their access through their member profile.' });
+      if (requestedRole === 'checkit_admin' && normalizeRole(existingProfile.role) !== 'checkit_admin') {
+        return res.status(409).json({ error: 'This email already belongs to a member. Change their role through their member profile.' });
+      }
       if (!isCheckItAdmin && (!assignedInstitute || (existingProfile.assigned_institute && existingProfile.assigned_institute !== assignedInstitute))) {
         return res.status(409).json({ error: "A user with that email already exists in the platform." });
       }

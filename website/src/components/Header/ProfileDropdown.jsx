@@ -19,25 +19,24 @@ const ProfileDropdown = () => {
     let active = true;
     let version = 0;
     let authTick;
+    let profileUserId;
     const load = async () => {
       if (!supabase) return;
       const request = ++version;
       try {
         const result = await fetchCurrentProfile(supabase);
-        if (active && request === version) setProfile(result.profile);
+        if (active && request === version) { profileUserId = result.profile?.id; setProfile(result.profile); }
       } catch { if (active && request === version) setProfile({}); }
     };
     const refresh = () => { if (document.visibilityState !== 'hidden') void load(); };
     void load();
     window.addEventListener(PROFILE_UPDATED_EVENT, refresh);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
     // Another CheckIt app can update the same canonical profile and photo.
     const timer = window.setInterval(refresh, 60000);
-    const { data: authListener } = supabase?.auth.onAuthStateChange((event) => {
+    const { data: authListener } = supabase?.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      if (event === 'SIGNED_OUT') { ++version; clearProfilePhotoCache(); setProfile({}); }
-      else if (event !== 'INITIAL_SESSION') {
+      if (event === 'SIGNED_OUT') { profileUserId = null; ++version; clearProfilePhotoCache(); setProfile({}); }
+      else if (event !== 'INITIAL_SESSION' && !(['SIGNED_IN', 'TOKEN_REFRESHED'].includes(event) && session?.user?.id === profileUserId)) {
         window.clearTimeout(authTick);
         authTick = window.setTimeout(refresh, 0);
       }
@@ -45,8 +44,6 @@ const ProfileDropdown = () => {
     return () => {
       active = false; ++version;
       window.removeEventListener(PROFILE_UPDATED_EVENT, refresh);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
       window.clearInterval(timer); window.clearTimeout(authTick);
       authListener?.subscription?.unsubscribe();
     };

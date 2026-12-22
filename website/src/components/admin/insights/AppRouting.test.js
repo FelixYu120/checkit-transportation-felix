@@ -354,7 +354,8 @@ for (const role of ['viewer', 'admin', 'field_operator', 'checkit_field_operator
 test('a CheckIt admin can open the protected Institutes page', async () => {
   await mount('/institutes', true, { role: 'checkit_admin', assigned_institute: null });
   await until(() => document.querySelector('[data-page="InstitutesPage"]'));
-  assert.ok(document.querySelector('[data-page="AdminHeader"]'));
+  assert.equal(document.querySelector('[data-page="AdminHeader"]'), null);
+  assert.ok(document.querySelector('[data-page="SystemAdminLayout"]'));
 });
 
 test('demotion removes an open admin Institutes page on access refresh', async () => {
@@ -364,4 +365,36 @@ test('demotion removes an open admin Institutes page on access refresh', async (
   await act(async () => window.dispatchEvent(new dom.window.Event('focus')));
   await until(() => document.querySelector('[data-page="CollegeOverview"]'));
   assert.equal(document.querySelector('[data-page="InstitutesPage"]'), null);
+});
+
+for (const role of ['viewer', 'admin', 'field_operator', 'checkit_field_operator', 'user']) test(`${role} cannot open the system admin Team by URL`, async () => {
+  await mount('/institutes/team', true, { role, assigned_institute: 'ucsd' });
+  await until(() => document.querySelector('[data-page="CollegeOverview"]'));
+  assert.equal(document.querySelector('[data-page="SystemAdminTeamPage"]'), null);
+  assert.equal(document.querySelector('[data-page="SystemAdminLayout"]'), null);
+});
+
+test('the system admin Team uses its own shell without the institution Teams page', async () => {
+  await mount('/institutes/team', true, { role: 'checkit_admin', assigned_institute: null });
+  await until(() => document.querySelector('[data-page="SystemAdminTeamPage"]'));
+  assert.ok(document.querySelector('[data-page="SystemAdminLayout"]'));
+  assert.equal(document.querySelector('[data-page="AdminHeader"]'), null);
+  assert.equal(document.querySelector('[data-page="TeamPage"]'), null);
+  globalThis.__checkitRoutingFixture.profile = { role: 'admin', assigned_institute: 'ucsd' };
+  await act(async () => window.dispatchEvent(new dom.window.Event('focus')));
+  await until(() => document.querySelector('[data-page="CollegeOverview"]'));
+  assert.equal(document.querySelector('[data-page="SystemAdminTeamPage"]'), null);
+});
+
+for (const role of ['admin', 'viewer', 'user', 'field_operator', 'checkit_field_operator']) test(`${role} cannot open organization creation by URL`, async () => {
+  await mount('/institutes/new', true, { role, assigned_institute: 'ucsd' });
+  await until(() => document.querySelector('[data-page="CollegeOverview"]'));
+  assert.equal(document.querySelector('[data-page="NewOrganizationPage"]'), null);
+});
+
+test('a system admin can open organization creation inside the admin shell', async () => {
+  await mount('/institutes/new', true, { role: 'checkit_admin', assigned_institute: null });
+  await until(() => document.querySelector('[data-page="NewOrganizationPage"]'));
+  assert.ok(document.querySelector('[data-page="SystemAdminLayout"]'));
+  assert.equal(document.querySelector('[data-page="AdminHeader"]'), null);
 });

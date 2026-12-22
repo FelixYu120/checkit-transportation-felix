@@ -32,6 +32,7 @@ function CreateAccount() {
         let version = 0;
         let exiting = false;
         let deadlineTimer;
+        let verifiedUserId;
         const queued = new Set();
         const closeSetup = (reason) => {
             if (exiting || setupFinishedRef.current || savingPasswordRef.current) return;
@@ -48,7 +49,7 @@ function CreateAccount() {
         const verify = async (session, request) => {
             if (!active || exiting || setupFinishedRef.current || savingPasswordRef.current || request !== version) return;
             if (!session?.user?.id) { closeSetup('invitation_required'); return; }
-            setAuthReady(false);
+            if (verifiedUserId !== session.user.id) setAuthReady(false);
             try {
                 const identity = await supabase.auth.getUser();
                 if (identity.error) throw identity.error;
@@ -64,6 +65,7 @@ function CreateAccount() {
                 if (!Number.isFinite(remaining) || remaining <= 0) { closeSetup('expired'); return; }
                 window.clearTimeout(deadlineTimer);
                 setEmail(identity.data.user.email || '');
+                verifiedUserId = session.user.id;
                 setInviteUserId(session.user.id);
                 setHasInviteSession(true);
                 setAuthReady(true);
@@ -75,7 +77,6 @@ function CreateAccount() {
         const refresh = () => {
             if (!active || exiting || setupFinishedRef.current || savingPasswordRef.current) return;
             const request = ++version;
-            setAuthReady(false);
             if (!supabase) { closeSetup('invitation_required'); return; }
             supabase.auth.getSession().then(({ data, error }) => {
                 if (error) throw error;

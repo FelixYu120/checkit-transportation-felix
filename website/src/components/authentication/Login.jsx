@@ -6,6 +6,7 @@ import { EMAIL_LINK_MESSAGES } from './authRedirect.js';
 import supabase from '../helper/SupabaseClients'; 
 import { LOCAL_SIGN_OUT_MESSAGE } from './signOut.js';
 import { passwordCooldownUntil, formatPasswordCooldown } from './passwordCooldown.js';
+import { DEFAULT_ADMIN_ROUTE } from '../admin/routing/AdminRouteUtils.jsx';
 
 const AUTOFILL_PREFIX = 'checkit-transportation';
 
@@ -125,9 +126,10 @@ function Login({ setIsLoggedIn }) {
                 setErrorMessage('Sign-in could not be confirmed. Please try again.');
             } else {
                 setCooldown(null);
-                // Success! Log the user in and route them to the app
+                // The protected Analytics route checks membership, account
+                // readiness and any required authenticator verification.
                 setIsLoggedIn?.(true);
-                navigate('/map');
+                navigate(DEFAULT_ADMIN_ROUTE, { replace: true });
                 return;
             }
         } catch (err) {

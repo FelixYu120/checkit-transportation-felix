@@ -7,6 +7,8 @@ const authenticationPaths = new Set([...setupPaths, ...resetPaths, '/login', '/v
 export const isAuthenticationPath = pathname => authenticationPaths.has(String(pathname || '').replace(/\/+$/, '').toLowerCase());
 
 export const EMAIL_LINK_MESSAGES = {
+    member_suspended: 'Your access is suspended. Contact your administrator to reactivate your account.',
+    organization_archived: 'Your organization is archived. Contact your administrator to restore access.',
   invite_expired: 'Invite expired. Ask for a new invite.',
   invite_invalid: 'Invite link is invalid. Ask for a new invite.',
   reset_expired: 'Reset link expired. Request a new one.',

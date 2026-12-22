@@ -179,11 +179,9 @@ const FloorDashboard = () => {
             if (normalizedCollegeId && corridorId && document.visibilityState !== 'hidden') void fetchCorridorContext(false);
         };
         const interval = window.setInterval(refresh, 30000);
-        window.addEventListener('focus', refresh);
         return () => {
             isMounted = false;
             window.clearInterval(interval);
-            window.removeEventListener('focus', refresh);
         };
     }, [corridorId, normalizedCollegeId]);
 

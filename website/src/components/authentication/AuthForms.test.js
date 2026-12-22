@@ -58,12 +58,16 @@ const reactUrl = import.meta.resolve('react');
 let signupAuthenticatorModule;
 let createAccountModule;
 const asModule = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+const adminRoutesUrl = asModule((await readFile(new URL('../admin/routing/AdminRouteUtils.jsx', import.meta.url), 'utf8'))
+  .replace("'../data/InstituteNames.js'", JSON.stringify(new URL('../admin/data/InstituteNames.js', import.meta.url).href)));
+const { DEFAULT_ADMIN_ROUTE } = await import(adminRoutesUrl);
 async function loadComponent(name) {
   const source = await readFile(new URL(`./${name}.jsx`, import.meta.url), 'utf8');
   const transformed = await transformWithEsbuild(source, `${name}.jsx`, { loader: 'jsx', jsx: 'transform' });
   const code = transformed.code.replace(/(^import\s+([\s\S]*?)\s+from\s*)(["'])([^"']+)\3/gm, (_match, prefix, clause, _quote, specifier) => {
     let target;
     if (specifier === 'react') target = reactUrl;
+    else if (specifier.includes('AdminRouteUtils')) target = adminRoutesUrl;
     else if (specifier === './SignupAuthenticator.jsx') target = signupAuthenticatorModule;
     else if (specifier === './signupMfa.js') target = new URL('./signupMfa.js', import.meta.url).href;
     else if (specifier.endsWith('.css')) target = asModule('export default new Proxy({}, {get: (_, key)=>String(key)});');
@@ -262,7 +266,8 @@ test('password-manager autofill without input events submits the actual visible 
     email: 'saved@example.test', password: 'saved-password-fixture',
   });
   assert.deepEqual(fixture.logins, [true]);
-  assert.deepEqual(fixture.navigations, ['/map']);
+  assert.deepEqual(fixture.navigations, [DEFAULT_ADMIN_ROUTE]);
+  assert.deepEqual(fixture.navigationOptions.at(-1), { replace: true });
 });
 
 test('old platform-prefixed saved usernames are converted back to a real email', async () => {
@@ -803,7 +808,7 @@ test('a server password cooldown prevents retries, counts down and automatically
   fixture.loginError = null;
   await enter('input[type="password"]', 'correct-password');
   await submit();
-  assert.deepEqual(fixture.navigations, ['/map']);
+  assert.deepEqual(fixture.navigations, [DEFAULT_ADMIN_ROUTE]);
 });
 
 test('a password cooldown applies to the normalized email and permits a different account', async t => {
@@ -819,7 +824,7 @@ test('a password cooldown applies to the normalized email and permits a differen
   assert.equal(document.querySelector('button[type="submit"]').disabled, false);
   fixture.loginError = null;
   await submit();
-  assert.deepEqual(fixture.navigations, ['/map']);
+  assert.deepEqual(fixture.navigations, [DEFAULT_ADMIN_ROUTE]);
 });
 
 test('reopening the login form still respects a cooldown reported by the server', async t => {
@@ -874,4 +879,33 @@ test('the sign-in form survives its own authentication event until navigation co
     assert.equal(document.querySelector('[data-authenticated]').dataset.authenticated, 'true');
     assert.equal(document.querySelector('[data-shell-instance]').dataset.shellInstance, instance);
   } finally { window.history.replaceState(null, '', original); }
+});
+
+
+test('returning to signup keeps the form and credentials mounted during session verification', async () => {
+  await mount(CreateAccount);
+  await fillSignup();
+  const firstName = document.querySelector('#signup-first-name');
+  const password = document.querySelector('input[type="password"]');
+  let release;
+  fixture.gate = new Promise(resolve => { release = resolve; });
+  try {
+    await act(async () => {
+      window.dispatchEvent(new dom.window.Event('blur'));
+      document.dispatchEvent(new dom.window.Event('visibilitychange'));
+      window.dispatchEvent(new dom.window.Event('focus'));
+    });
+    assert.equal(document.querySelector('#signup-first-name'), firstName);
+    assert.equal(firstName.value, 'Example');
+    assert.equal(document.querySelector('input[type="password"]'), password);
+    assert.equal(password.value, 'valid-password-123');
+    await act(async () => release());
+    await act(async () => {
+      fixture.sessionCallback('SIGNED_IN', fixture.initialSession);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.equal(document.querySelector('#signup-first-name'), firstName);
+    assert.equal(password.value, 'valid-password-123');
+    assert.deepEqual(fixture.navigations, []);
+  } finally { release(); fixture.gate = null; }
 });

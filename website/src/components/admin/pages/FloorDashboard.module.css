@@ -305,8 +305,10 @@
   box-sizing: border-box;
 }
 
+/* Keep the current location aligned with the other breadcrumb labels at every zoom. */
 .sensorHeading .sensorName {
   min-width: 0;
+  font: inherit;
 }
 
 .metadataInfoButton {

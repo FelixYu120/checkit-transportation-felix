@@ -40,12 +40,10 @@ export default function useSensorHeartbeats(sensors = []) {
         const id = payload.new?.[HEALTH_SOURCE.idColumn] || payload.old?.[HEALTH_SOURCE.idColumn];
         if (!id || wanted.has(String(id))) void refresh();
       }).subscribe();
-    window.addEventListener('focus', refresh);
     void refresh();
     return () => {
       disposed = true;
       clearInterval(interval);
-      window.removeEventListener('focus', refresh);
       if (channel) void supabase.removeChannel(channel);
     };
   }, [sensorIdsKey]);

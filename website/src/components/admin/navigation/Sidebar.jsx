@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from "react";
-import { NavLink, useParams } from "react-router-dom";
+import { NavLink, useParams, useLocation } from "react-router-dom";
 import { Search, ArrowLeft, ChevronDown, ChevronRight, Menu, X } from "lucide-react";
 import supabase from "../../helper/SupabaseClients";
 import styles from "./Sidebar.module.css";
@@ -18,6 +18,7 @@ import {
 
 const Sidebar = () => {
     const profile = usePortalProfile();
+    const location = useLocation();
     const expandedPath = useRef(null);
     const {
         collegeId: urlCollegeId,
@@ -92,7 +93,7 @@ const Sidebar = () => {
                 <div className={styles.sidebarHeader}>
                     <div className={styles.navigationControls}>
                         {profile?.role === 'checkit_admin' && (
-                            <NavLink to="/institutes" className={styles.backToInstitutes} onClick={handleSelection} aria-label="Back to locations" title="Back to locations" data-institute-back>
+                            <NavLink to="/institutes" state={{ returnTo: `${location.pathname}${location.search}${location.hash}` }} className={styles.backToInstitutes} onClick={handleSelection} aria-label="Back to system admin" title="Back to system admin" data-institute-back>
                                 <ArrowLeft size={16} aria-hidden="true" />
                             </NavLink>
                         )}

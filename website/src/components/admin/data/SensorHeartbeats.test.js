@@ -174,7 +174,7 @@ test('network failures retain and age the last real check-in; unobserved health 
   assert.equal(latest.heartbeats.has('sensor'), false);
   fixture.fail = false;
   fixture.rows = [{ [SOURCE.idColumn]: 'sensor', last_seen_at: atAge(1) }];
-  await act(async () => window.dispatchEvent(new dom.window.Event('focus')));
+  await tick();
   assert.equal(currentStatus(), 'Active');
   fixture.fail = true; clock += 31 * 60000;
   await tick();

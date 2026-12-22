@@ -231,19 +231,6 @@ const TeamPage = () => {
     return () => { active = false; };
   }, [currentUserId, currentUserRole, workspaceAttempt, institutionId]);
 
-  // Refresh the catalog on return to Teams without replacing an open draft.
-  useEffect(() => {
-    if (!currentUserId || rolesOpen || groupsOpen || inviteOpen || activeMember) return;
-    let active=true;
-    const refresh=()=>{
-      if (document.visibilityState === 'hidden') return;
-      fetchTeamWorkspace(supabase).then(data=>{if(active){setWorkspace(data);setWorkspaceError('');}})
-        .catch(error=>{if(active)setWorkspaceError(error.message || 'Team controls could not load.');});
-    };
-    window.addEventListener('focus',refresh);
-    return ()=>{active=false;window.removeEventListener('focus',refresh);};
-  },[currentUserId,rolesOpen,groupsOpen,inviteOpen,activeMember]);
-
   const activeMemberGrant = memberGrant(workspace, activeMember?.id);
   useEffect(() => {
     setAccessDraft(grantValue(activeMemberGrant));
@@ -253,12 +240,9 @@ const TeamPage = () => {
   useEffect(() => {
     let isMounted = true;
 
-    let inFlight = false;
-    const loadTeam = async (background = false) => {
-      if (inFlight) return;
-      inFlight = true;
+    const loadTeam = async () => {
       const request = ++teamRequest.current;
-      if (!background) { setLoading(true); setError(""); }
+      setLoading(true); setError("");
 
       try {
         const result = await fetchInstitutionTeamMembers(supabase);
@@ -270,25 +254,15 @@ const TeamPage = () => {
         setCurrentUserRole(result.currentUserRole || "viewer");
         setCurrentUserInstitute(result.currentUserInstitute || '');
       } catch (err) {
-        if (!isMounted || request !== teamRequest.current || background) return;
+        if (!isMounted || request !== teamRequest.current) return;
         setError(err.code === '57014' ? "Team members took too long to load. Try again." : err.message || "Team members could not be loaded.");
       } finally {
-        inFlight = false;
         if (isMounted && request === teamRequest.current) setLoading(false);
       }
     };
 
     loadTeam();
-    const refresh = () => { if (document.visibilityState !== "hidden") void loadTeam(true); };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    const timer = window.setInterval(refresh, 30000);
-    return () => {
-      isMounted = false;
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-      window.clearInterval(timer);
-    };
+    return () => { isMounted = false; };
   }, [teamAttempt]);
 
   useEffect(() => {

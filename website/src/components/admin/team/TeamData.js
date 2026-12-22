@@ -154,7 +154,7 @@ export const removeTeamMember = async (supabase, memberId) => {
   return result;
 };
 
-export const inviteTeamMember = async (supabase, { email, role, assigned_institute, access_mode, locations, groups, custom_role_id }) => {
+export const inviteTeamMember = async (supabase, { email, role, assigned_institute, access_mode, locations, groups, custom_role_id, new_member_only, resend_profile_id }) => {
   if (!supabase) {
     throw new Error("The invite service is not available right now.");
   }
@@ -177,7 +177,7 @@ export const inviteTeamMember = async (supabase, { email, role, assigned_institu
         "Content-Type": "application/json",
         Authorization: `Bearer ${accessToken}`
       },
-      body: JSON.stringify({ email: email.trim().toLowerCase(), role, assigned_institute, access_mode, locations, groups, custom_role_id })
+      body: JSON.stringify({ email: email.trim().toLowerCase(), role, assigned_institute, access_mode, locations, groups, custom_role_id, ...(new_member_only === true ? { new_member_only: true } : {}), ...(resend_profile_id ? { resend_profile_id } : {}) })
     });
   } catch {
     throw new Error("The invite service could not be reached. Make sure the transportation website was redeployed.");

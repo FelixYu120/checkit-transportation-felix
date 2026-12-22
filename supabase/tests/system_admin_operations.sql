@@ -1,0 +1,75 @@
+create function pg_temp.assert_true(value boolean,message text) returns void language plpgsql as $$ begin if value is distinct from true then raise exception '%',message;end if;end $$;
+create function pg_temp.denied(statement text) returns void language plpgsql as $$ begin begin execute statement;exception when insufficient_privilege then return;end;raise exception 'Expected permission denial: %',statement;end $$;
+select set_config('checkit.test.ready','true',true);
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000001',true);
+set local role authenticated;
+select pg_temp.denied($q$update public.profile set suspended_at=now(),suspended_by=auth.uid() where id=auth.uid()$q$);
+select pg_temp.denied($q$select public.set_system_admin_member_suspended(auth.uid(),'Root','bad',true)$q$);
+create temp table reviewed_member as select public.system_admin_member_status('00000000-0000-0000-0000-000000000002') as data;
+select public.set_system_admin_member_suspended((data->>'id')::uuid,data->>'confirmation_name',data->>'version',true) from reviewed_member;
+reset role;
+select pg_temp.assert_true((select institute_id='a' from checkit_private.team_access where profile_id='00000000-0000-0000-0000-000000000002'),'Direct location grant preserved');
+select pg_temp.assert_true((select role='admin' and assigned_institute='a' from public.profile where id='00000000-0000-0000-0000-000000000002'),'Suspension preserves role and workspace');
+select pg_temp.assert_true((select count(*)=1 from checkit_private.admin_activity where action='member_suspended'),'Suspension audit');
+select pg_temp.assert_true(cardinality(checkit_private.team_permissions('00000000-0000-0000-0000-000000000002'))=0 and not checkit_private.team_unrestricted('00000000-0000-0000-0000-000000000002'),'Subject-based service/report authority revoked');
+select pg_temp.assert_true(not exists(select 1 from checkit_private.member_status_authorizations),'One-use status authorization consumed');
+set local role service_role;
+select pg_temp.denied($q$select public.authorize_invitation_delivery('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',null)$q$);
+reset role;
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000002',true);
+set local role authenticated;
+select pg_temp.assert_true(not public.portal_account_ready() and not public.mfa_access_allowed(),'Existing session access revoked');
+select pg_temp.assert_true((public.portal_member_access_status()->>'suspended')::boolean,'Self-only suspended status');
+select pg_temp.denied($q$select public.system_admin_activity()$q$);
+\if :platform_occupancy
+select pg_temp.assert_true(not exists(select 1 from public.rooms),'Suspended member cannot read rooms');
+\else
+select pg_temp.assert_true(not exists(select 1 from public.sensors),'Suspended member cannot read lanes');
+\endif
+reset role;
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000001',true);
+set local role authenticated;
+do $$ declare d jsonb;begin
+ begin perform public.set_system_admin_member_suspended('00000000-0000-0000-0000-000000000002','Alice Admin',(select data->>'version' from reviewed_member),false);exception when serialization_failure then return;end;raise exception 'Stale status review accepted';end $$;
+select public.set_system_admin_member_suspended('00000000-0000-0000-0000-000000000002',d->>'confirmation_name',d->>'version',false) from (select public.system_admin_member_status('00000000-0000-0000-0000-000000000002') d) x;
+select public.set_system_admin_member_suspended('00000000-0000-0000-0000-000000000011',d->>'confirmation_name',d->>'version',true) from (select public.system_admin_member_status('00000000-0000-0000-0000-000000000011') d) x;
+reset role;
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000011',true);
+select pg_temp.assert_true(not public.portal_account_ready(),'Suspended System Admin loses global access');
+select pg_temp.denied($q$insert into checkit_private.team_invitation_requests(actor_id,institute_id) values('00000000-0000-0000-0000-000000000011','a')$q$);
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000001',true);
+set local role authenticated;
+select pg_temp.assert_true((public.system_admin_organization_details('a')->>'version')='0','Details begin without invented records');
+select public.save_system_admin_organization_details('a','0','[{"name":"Customer Contact","email":"contact@example.test","phone":"123","title":"Owner"}]','in_progress');
+select pg_temp.assert_true(public.system_admin_organization_details('a')->>'onboarding_status'='in_progress','Onboarding saved');
+select pg_temp.assert_true(jsonb_array_length(public.system_admin_organization_details('a')->'members')=6,'Institution member list excludes System Admins');
+do $$ begin
+ begin perform public.save_system_admin_organization_details('a','0','[]','ready');exception when serialization_failure then return;end;raise exception 'Stale contacts overwrite accepted';end $$;
+select pg_temp.denied($q$select public.system_admin_organization_details('rvbd290f')$q$);
+do $$ begin
+ begin perform public.save_system_admin_organization_details('a','1','[{"name":"Bad","email":"invalid"}]','ready');exception when invalid_parameter_value then return;end;raise exception 'Invalid contact saved';end $$;
+select public.create_system_admin_institute('New Test','new-test');
+select pg_temp.assert_true(exists(select 1 from jsonb_array_elements(public.system_admin_activity()->'entries') e where e->>'action'='organization_created' and e->>'actor_name'='Root'),'Creator identity recorded');
+select pg_temp.assert_true(exists(select 1 from jsonb_array_elements(public.system_admin_activity()->'entries') e where e->>'action'='auth_login'),'Real retained Supabase login included');
+select pg_temp.assert_true(not exists(select 1 from jsonb_array_elements(public.system_admin_activity()->'entries') e where e->>'subject_name'='review@example.test'),'Review Auth events isolated');
+select pg_temp.assert_true(position('must never be exposed' in public.system_admin_activity()::text)=0,'Raw Auth payload never returned');
+create temp table first_activity_page as select public.system_admin_activity(1) d;
+select pg_temp.assert_true(jsonb_array_length(d->'entries')=1 and d->'next_cursor' is not null,'Activity pagination bounded') from first_activity_page;
+select pg_temp.assert_true(not exists(select 1 from jsonb_array_elements(public.system_admin_activity(1,(d->'next_cursor'->>'at')::timestamptz,d->'next_cursor'->>'key')->'entries') e where e->>'key'=d->'entries'->0->>'key'),'Cursor does not repeat entries') from first_activity_page;
+reset role;
+select public.record_invitation_delivery('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','2026-12-21T00:00:00Z');
+select public.record_invitation_delivery('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','2026-12-21T00:00:00Z');
+select pg_temp.assert_true((select count(*)=1 from checkit_private.admin_activity where action='member_invited'),'Confirmed invitation receipt is idempotent');
+update checkit_private.team_access set institute_id='b' where profile_id='00000000-0000-0000-0000-000000000001';
+select pg_temp.assert_true(exists(select 1 from checkit_private.admin_activity where action='member_scope_changed'),'Access changes outside system UI recorded');
+select set_config('checkit.test.user','00000000-0000-0000-0000-000000000002',true);
+set local role authenticated;
+select pg_temp.assert_true(public.portal_account_ready(),'Reactivated member retains access');
+select pg_temp.denied($q$select public.system_admin_organization_details('a')$q$);
+select pg_temp.denied($q$select * from checkit_private.admin_activity$q$);
+reset role;
+set local role anon;
+select pg_temp.denied($q$select public.system_admin_activity()$q$);
+select pg_temp.denied($q$select public.system_admin_organization_details('a')$q$);
+reset role;
+rollback;

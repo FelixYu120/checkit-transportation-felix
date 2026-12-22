@@ -275,3 +275,28 @@ test('delegated invitations cannot promote to protected levels or bypass a denie
 for (const settings of [{permissionVersion:0},{permissionUser:'another-user'},{permissionError:true}]) test(`invitation permission setup fails closed: ${JSON.stringify(settings)}`,async()=>{
   setup(settings);assert.equal((await invoke()).statusCode,503);assert.equal(emails().length,0);
 });
+
+test('system admin invitations reject an existing lower-role member before reservation or email', async () => {
+  setup({role:'checkit_admin',target:{id:'existing',email:'new@example.test',role:'admin',assigned_institute:'ucsd'}});
+  const result=await invoke({email:'new@example.test',role:'checkit_admin',assigned_institute:'ucsd'});
+  assert.equal(result.statusCode,409);
+  assert.match(result.payload.error,/member profile/);
+  assert.equal(emails().length,0);
+  assert.equal(state.requests.filter(request=>request.path==='/rest/v1/rpc/reserve_team_invitation').length,0);
+});
+
+test('new-member-only invitations reject existing accounts before reservation or email',async()=>{
+ setup({role:'checkit_admin',confirmed:true,target:{id:'existing',email:'new@example.test',role:'admin',assigned_institute:'other'}});
+ const result=await invoke({email:'new@example.test',role:'admin',assigned_institute:'ucsd',new_member_only:true});
+ assert.equal(result.statusCode,409);assert.match(result.payload.error,/already belongs/);assert.equal(emails().length,0);
+ assert.equal(state.requests.filter(request=>request.path==='/rest/v1/rpc/reserve_team_invitation').length,0);
+});
+
+test('an explicit pending resend refuses a changed account identity, institution or role before email',async()=>{
+ const id='20000000-0000-0000-0000-000000000001';
+ for(const change of [{id:'20000000-0000-0000-0000-000000000002'},{assigned_institute:'other'},{role:'checkit_admin'}]){
+  setup({role:'checkit_admin',target:{id,email:'new@example.test',role:'admin',assigned_institute:'ucsd',...change}});
+  const result=await invoke({email:'new@example.test',role:'admin',assigned_institute:'ucsd',resend_profile_id:id});
+  assert.equal(result.statusCode,409);assert.equal(emails().length,0);
+ }
+});

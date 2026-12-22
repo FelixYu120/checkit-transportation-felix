@@ -41,6 +41,10 @@ create function public.queue_ota_update() returns void language plpgsql as $$ be
 revoke all on function public.queue_ota_update() from public,anon;
 grant execute on function public.queue_ota_update() to authenticated;
 \i :endpoint_file
+create temp table login_hook_before as select oid,proowner,proacl from pg_proc where oid='public.checkit_mfa_pre_request()'::regprocedure;
+\i :login_access_file
+select pg_temp.assert_true((select p.oid=b.oid and p.proowner=b.proowner and p.proacl is not distinct from b.proacl
+ from login_hook_before b join pg_proc p on p.oid=b.oid),'Login fix preserves the pre-request hook identity, owner and grants');
 
 insert into auth.users(id,encrypted_password) values('00000000-0000-0000-0000-000000000001','admin-hash'),('00000000-0000-0000-0000-000000000002','viewer-hash');
 insert into public.profile(id,role,assigned_institute) values('00000000-0000-0000-0000-000000000001','checkit_admin','ucsd'),('00000000-0000-0000-0000-000000000002','viewer','ucsd');
@@ -55,6 +59,31 @@ update checkit_accounts_private.mfa_policy set enforce_admins=true where singlet
 set role authenticated;
 select pg_temp.assert_true(not public.mfa_access_allowed(),'Password alone cannot satisfy admin MFA');
 select pg_temp.assert_true(not public.portal_account_ready(),'Portal readiness includes MFA');
+-- Real MFA hook regression: account-state diagnostics remain reachable before
+-- authenticator verification, while data and management calls still fail closed.
+select pg_temp.assert_true((public.mfa_access_status()->>'ready')::boolean
+  and (public.mfa_access_status()->>'required')::boolean
+  and not (public.mfa_access_status()->>'verified')::boolean,
+  'Password-only admin session still requires authenticator verification');
+select set_config('request.method','POST',true);
+select set_config('request.path','/rpc/portal_member_access_status',true);
+select public.checkit_mfa_pre_request();
+select set_config('request.path','/rpc/portal_organization_access_status',true);
+select public.checkit_mfa_pre_request();
+select pg_temp.assert_true(not public.portal_account_ready(),'Status diagnostics do not authorize portal access');
+do $checks$ declare path text; begin
+ foreach path in array array['/rpc/portal_member_access_status_extra','/rpc/portal_organization_access_status_extra',
+   '/rpc/set_system_admin_member_suspended','/rpc/set_system_admin_institute_archived',
+   '/rpc/queue_ota_update','/rpc/team_member_access_status','/mfa_test_data'] loop
+  perform set_config('request.path',path,true);
+  begin
+   perform public.checkit_mfa_pre_request();
+   raise exception 'Unexpected access to %',path;
+  exception when insufficient_privilege then null;
+  end;
+ end loop;
+end $checks$;
+
 select pg_temp.assert_true((select count(*)=1 from public.profile),'Only own profile is visible during enrollment');
 select pg_temp.assert_true((select count(*)=0 from public.mfa_test_data),'Direct data reads cannot bypass MFA');
 select pg_temp.denied($q$insert into public.mfa_test_data values(2,'bypass')$q$);

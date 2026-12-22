@@ -27,6 +27,10 @@ const InsightsStudio = lazy(() => import('./components/admin/insights/InsightsSt
 const InsightBuilderPage = lazy(() => import('./components/admin/insights/InsightsStudio.jsx').then(module => ({ default: module.InsightBuilderPage })));
 const TeamPage = lazy(() => import('./components/admin/team/TeamPage.jsx'));
 const InstitutesPage = lazy(() => import('./components/admin/pages/InstitutesPage.jsx'));
+const SystemAdminLayout = lazy(() => import('./components/admin/layout/SystemAdminLayout.jsx'));
+const SystemAdminActivityPage = lazy(() => import('./components/admin/pages/SystemAdminActivityPage.jsx'));
+const SystemAdminTeamPage = lazy(() => import('./components/admin/team/SystemAdminTeamPage.jsx'));
+const NewOrganizationPage = lazy(() => import('./components/admin/pages/NewOrganizationPage.jsx'));
 import { PortalProfileContext, usePortalProfile } from './lib/portalProfile.js';
 import { DEFAULT_ADMIN_ROUTE } from './components/admin/routing/AdminRouteUtils.jsx';
 
@@ -80,6 +84,20 @@ function AnalyticsAccessRoute({ isLoggedIn, children }) {
                         readMfaStatus(supabase), supabase.rpc('portal_account_ready'),
                     ]);
                     if (mfa.user_id !== userId) throw new Error('Account changed.');
+                    if (!readiness.error && readiness.data !== true) {
+                        const membership = await supabase.rpc('portal_member_access_status');
+                        if (membership.error && membership.error.code !== 'PGRST202') throw membership.error;
+                        if (!membership.error && membership.data?.suspended === true) {
+                            if (active && request === latestRequest) { setProfile(null); setAccess('suspended'); }
+                            return;
+                        }
+                        const organization = await supabase.rpc('portal_organization_access_status');
+                        if (organization.error && organization.error.code !== 'PGRST202') throw organization.error;
+                        if (!organization.error && organization.data?.archived === true) {
+                            if (active && request === latestRequest) { setProfile(null); setAccess('archived'); }
+                            return;
+                        }
+                    }
                     if (mfa.ready && needsMfa(mfa)) {
                         if (active && request === latestRequest) setAccess('mfa');
                         return;
@@ -123,7 +141,9 @@ function AnalyticsAccessRoute({ isLoggedIn, children }) {
 
     useEffect(() => {
         // Remove the complete portal shell before starting session cleanup.
-        if (access === 'revoked') void leavePortal(supabase);
+        if (access === 'suspended') void leavePortal(supabase, () => window.location.replace('/login?notice=member_suspended'));
+        else if (access === 'archived') void leavePortal(supabase, () => window.location.replace('/login?notice=organization_archived'));
+        else if (access === 'revoked') void leavePortal(supabase);
         else if (access === 'unavailable') redirectToLanding();
     }, [access]);
 
@@ -140,6 +160,7 @@ function CheckItAdminRoute({ children }) {
 
 function AppShell({ isLoggedIn, setIsLoggedIn }) {
     const location = useLocation();
+    const isSystemAdminRoute = location.pathname === '/institutes' || location.pathname.startsWith('/institutes/');
     const isAdminRoute =
         location.pathname.startsWith('/dashboard') ||
         location.pathname.startsWith('/insights-studio') ||
@@ -149,7 +170,7 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
     const shell = (
         <div className={styles.appLayout} style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
             
-            {!isAuthenticationPath(location.pathname) && (isLoggedIn && isAdminRoute ? <AdminHeader /> : <Header />)}
+            {!isAuthenticationPath(location.pathname) && !isSystemAdminRoute && (isLoggedIn && isAdminRoute ? <AdminHeader /> : <Header />)}
             
             <div className={styles.mainContent} style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
                 <Suspense fallback={<div role="status" style={{ padding: 24 }}>Loading page…</div>}>
@@ -198,7 +219,13 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
                     <Route path="/insights-studio/solo" element={<InsightBuilderPage type="solo" title="Solo Insight" />} />
                     <Route path="/insights-studio/comparison" element={<InsightBuilderPage type="comparison" title="Comparison Insight" />} />
                     <Route path="/team" element={<TeamPage />} />
-                    <Route path="/institutes" element={<CheckItAdminRoute><InstitutesPage /></CheckItAdminRoute>} />
+                    <Route path="/institutes" element={<CheckItAdminRoute><SystemAdminLayout /></CheckItAdminRoute>}>
+                        <Route index element={<InstitutesPage />} />
+                        <Route path="new" element={<NewOrganizationPage />} />
+                        <Route path="team" element={<SystemAdminTeamPage />} />
+                        <Route path="archived" element={<InstitutesPage archived />} />
+                        <Route path="activity" element={<SystemAdminActivityPage />} />
+                    </Route>
 
                     {/* ------------------- STATIC PAGES ------------------- */}
                     <Route path="/resources" element={<div className={styles.centeredPageShell}><Resources/></div>} />
