@@ -21,6 +21,7 @@ const normalizeRole = (role) => {
 
 
 
+
 const getBearerToken = (req) => {
   const header = req.headers.authorization || "";
   const match = /^Bearer\s+(.+)$/i.exec(header);
