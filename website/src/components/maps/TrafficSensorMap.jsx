@@ -20,6 +20,7 @@ import selectedSensorBadgeSvg from './assets/sensor-selected.svg?raw';
 
 export default function TrafficSensorMap({ embedded = false, instituteId, sensorId, focusRequest, onSensorClick }) {
   const mapDiv = useRef(null);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [categories, setCategories] = useState(['roadside', 'warning']);
   const categoriesRef = useRef(categories);
   useEffect(() => {
@@ -34,6 +35,7 @@ export default function TrafficSensorMap({ embedded = false, instituteId, sensor
   }, [sensorId, onSensorClick]);
 
   useEffect(() => {
+    setInitialLoading(true);
     let savedGraphics = new globalThis.Map();
     const logoReady = prepareSensorLogo(`${import.meta.env.BASE_URL}checkmark.png`);
     let logoDataUrl;
@@ -259,6 +261,7 @@ export default function TrafficSensorMap({ embedded = false, instituteId, sensor
           setErrorMessage('Sensor locations could not refresh. Retrying automatically…');
         }
       } finally {
+        if (!disposed) setInitialLoading(false);
         loading = false;
         if (pending && !disposed) { pending = false; void refresh(); }
       }
@@ -347,7 +350,7 @@ export default function TrafficSensorMap({ embedded = false, instituteId, sensor
     mapDiv.current?.dispatchEvent(new Event('sensor-selection'));
   }, [sensorId, focusRequest]);
 
-  return <div className={`${styles.mapWrapper} ${embedded ? styles.embedded : ''}`}>
+  return <div className={`${styles.mapWrapper} ${embedded ? styles.embedded : ''}`} data-page-loading={initialLoading}>
     <section className={styles.sensorFilters} aria-label="Map filters">
       <div className={styles.filterOptions}>
         {Object.entries(SENSOR_CATEGORY_LABELS).map(([value, label]) => {

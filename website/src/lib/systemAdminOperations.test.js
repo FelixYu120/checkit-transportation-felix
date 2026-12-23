@@ -8,6 +8,7 @@ function fixture({role='checkit_admin',ready=true,error=null}={}) {
  const client={auth:{getUser:async()=>({data:{user:{id:'actor'}}})},from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{id:'actor',role,assigned_institute:'a'}})}),rpc:async(name,input)=>{
   calls.push({name,input});if(name==='portal_account_ready')return {data:ready};if(error)return {error};
   if(name==='system_admin_organization_details')return {data:details};
+  if(name==='save_system_admin_organization_commercial')return {data:{...details,contacts:input.contacts,onboarding_status:input.onboarding_status,commercial:input.commercial,version:'4'}};
   if(name==='save_system_admin_organization_details')return {data:{...details,contacts:input.contacts,onboarding_status:input.onboarding_status,version:'4'}};
   if(name==='system_admin_member_status')return {data:review};
   if(name==='set_system_admin_member_suspended')return {data:{...review,version:'updated',suspended_at:input.suspend?'2026-12-21T00:00:00Z':null}};
@@ -46,4 +47,27 @@ test('activity passes the server cursor and distinguishes empty Auth history',as
  const result=await fetchAdminActivity(client,{cursor,search:' Alice '});
  assert.deepEqual(calls.at(-1).input,{page_size:50,before_at:cursor.at,before_key:cursor.key,search:'Alice'});
  assert.equal(result.auth_history_has_records,false);
+});
+
+test('commercial edits save atomically with contacts and the shared reviewed version', async () => {
+ const {client,details,calls}=fixture();
+ const result=await saveOrganizationDetails(client,details,[],details.onboarding_status,{amount:'1200.00',currency:'usd',billing_status:'Current',contract_status:'Signed'});
+ assert.equal(result.version,'4');
+ assert.deepEqual(calls.at(-1),{name:'save_system_admin_organization_commercial',input:{target_institute:'a',expected_version:'3',contacts:[],onboarding_status:'not_started',commercial:{amount:'1200.00',currency:'USD',billing_status:'Current',contract_status:'Signed'}}});
+});
+test('invalid commercial values never reach a write', async () => {
+ const {client,details,calls}=fixture();
+ for (const commercial of [{amount:'-1',currency:'USD'},{amount:'10'},{start_date:'2026-03-01',end_date:'2026-02-01'},{start_date:'2026-02-30'},{billing_email:'bad'},{amount:'1e3',currency:'USD'},{contract_status:'Active'},{currency:'US'},{unexpected:'value'}]) {
+  await assert.rejects(saveOrganizationDetails(client,details,[],details.onboarding_status,commercial));
+ }
+ assert.equal(calls.length,0);
+});
+test('missing setup, stale writes and unverifiable commercial receipts fail closed', async () => {
+ for (const code of ['PGRST202','40001']) {
+  const {client,details}=fixture({error:{code}});
+  await assert.rejects(saveOrganizationDetails(client,details,[],details.onboarding_status,{}),code==='40001'?{code:'RECORD_CHANGED'}:/setup/);
+ }
+ const {client,details}=fixture(); const rpc=client.rpc;
+ client.rpc=async(name,input)=>name==='save_system_admin_organization_commercial'?{data:{...details,commercial:{amount:'99',currency:'USD'}}}:rpc(name,input);
+ await assert.rejects(saveOrganizationDetails(client,details,[],details.onboarding_status,{}),/could not be confirmed/);
 });

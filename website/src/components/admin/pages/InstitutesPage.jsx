@@ -43,7 +43,7 @@ export default function InstitutesPage({ archived = false }) {
   }, [rows, query, archived]);
   // The route also checks this role; never retain data while access changes.
   if (profile?.role !== 'checkit_admin') return null;
-  return <main className={styles.page} aria-labelledby="institutes-title">
+  return <main className={styles.page} aria-labelledby="institutes-title" data-page-loading={loading}>
     <header className={styles.header}>
       <h1 id="institutes-title">{archived ? 'Archived organizations' : 'Organizations'}</h1>
       <p className={styles.subtitle}>{loading ? (archived ? 'Archived organizations' : 'All organizations') : `${rows.filter(row => archived === Boolean(row.archived_at)).length} ${archived ? 'archived organizations' : 'organizations'}`}</p>

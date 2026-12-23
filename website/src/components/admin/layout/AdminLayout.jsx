@@ -50,7 +50,7 @@ const AdminLayout = () => {
             onPointerDown={startResize} onKeyDown={resizeWithKeyboard} onReset={resetPanel} />
 
           <aside id="admin-map-panel" ref={mapPanel} className={styles['map-panel']} tabIndex={-1} aria-label="Transportation sensor map">
-            <Suspense fallback={<div role="status">Loading map…</div>}>
+            <Suspense fallback={<LoadingIndicator label="Loading map" />}>
             <EsriMap embedded focusedSensorId={currentMapFocus?.sensorId} focusRequest={currentMapFocus?.request} />
             </Suspense>
           </aside>

@@ -31,7 +31,8 @@ globalThis.__sidebarExpansionFixture = fixtures;
 const transformed = await transformWithEsbuild(source, 'Sidebar.jsx', { loader: 'jsx', jsx: 'transform' });
 const code = transformed.code.replace(/(import\s+([\s\S]*?)\s+from\s*)['"]([^'"]+)['"]/g, (_match, prefix, clause, specifier) => {
   let target;
-  if (specifier === 'react') target = reactUrl;
+  if (specifier.includes('CustomerBanner')) target = asModule('export default ()=>null;');
+  else if (specifier === 'react') target = reactUrl;
   else if (specifier === 'react-router-dom') target = routerUrl;
   else if (specifier.includes('AdminRouteUtils')) target = asModule(routesSource);
   else if (specifier.includes('selectedInstitute')) target = new URL('./selectedInstitute.js', import.meta.url).href;

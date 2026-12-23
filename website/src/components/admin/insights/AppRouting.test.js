@@ -17,6 +17,11 @@ const reactUrl = import.meta.resolve('react');
 const routerUrl = import.meta.resolve('react-router-dom');
 const source = await readFile(new URL('../../../App.jsx', import.meta.url), 'utf8');
 const isTransportation = source.includes('/dashboard/institute/');
+const loadingIndicatorTransform=await transformWithEsbuild(await readFile(new URL('../controls/LoadingIndicator.jsx',import.meta.url),'utf8'),'LoadingIndicator.jsx',{loader:'jsx',jsx:'transform'});
+const loadingStyles=asModule('export default new Proxy({}, {get:(_,key)=>String(key)});');
+const loadingIndicatorUrl=asModule(loadingIndicatorTransform.code.replace(/from "react"/g,`from ${JSON.stringify(reactUrl)}`).replace(/from "[^"]+\.css"/g,`from ${JSON.stringify(loadingStyles)}`));
+const boundaryTransform=await transformWithEsbuild(await readFile(new URL('../layout/DashboardLoadingBoundary.jsx',import.meta.url),'utf8'),'DashboardLoadingBoundary.jsx',{loader:'jsx',jsx:'transform'});
+const boundaryUrl=asModule(boundaryTransform.code.replace(/from "react"/g,`from ${JSON.stringify(reactUrl)}`).replace(/from "react-dom"/g,`from ${JSON.stringify(import.meta.resolve('react-dom'))}`).replace(/from "[^"]+\.css"/g,`from ${JSON.stringify(loadingStyles)}`).replace(/from "[^"]+LoadingIndicator.jsx"/g,`from ${JSON.stringify(loadingIndicatorUrl)}`));
 let root;
 let router;
 let importVersion = 0;
@@ -29,6 +34,9 @@ async function mount(path, signedIn = true, profile = { role: 'admin', assigned_
     if (specifier === 'react') return prefix + JSON.stringify(reactUrl);
     if (specifier === 'react-router-dom') return prefix + JSON.stringify(routerUrl);
     let stub;
+    if (specifier.includes('PortalBannersProvider')) return prefix+JSON.stringify(asModule(`import React from ${JSON.stringify(reactUrl)};export default ({children})=>React.createElement(React.Fragment,null,children);`));
+    if (specifier.includes('DashboardLoadingBoundary')) return prefix+JSON.stringify(boundaryUrl);
+    if (specifier.includes('LoadingIndicator')) return prefix+JSON.stringify(loadingIndicatorUrl);
     if (specifier.includes('EmailLinkConfirmation')) {
       stub = `import React from ${JSON.stringify(reactUrl)};export default function EmailLinkConfirmation({onContinue}){return React.createElement('button',{'data-page':'EmailLinkConfirmation',onClick:onContinue},'Accept invite');}`;
     } else if (specifier.includes('SupabaseClients')) {
@@ -78,7 +86,7 @@ async function mount(path, signedIn = true, profile = { role: 'admin', assigned_
     const filename = specifier.split('/').pop().replace('.jsx', '');
     const names = filename === 'AdminRoutePages' ? ['BuildingRedirect','AreaOverview','CollegeOverview'] : filename === 'InsightsStudio' ? ['InsightsStudio','InsightBuilderPage'] : [filename];
     let stub = `import React from ${JSON.stringify(reactUrl)};import {Outlet,useParams,useSearchParams,useBlocker} from ${JSON.stringify(routerUrl)};`;
-    for (const name of names) stub += `export function ${name}(props){${name==='InsightBuilderPage'?'useBlocker(false);':''}const params=useParams();const [search]=useSearchParams();return React.createElement('section',{'data-page':'${name}'},'${name}',JSON.stringify(params),props.type||'',search.get('id')||'',React.createElement(Outlet));}`;
+    for (const name of names) stub += `export function ${name}(props){const [pageLoading,setPageLoading]=React.useState(Boolean(globalThis.__checkitRoutingFixture.pageGate));React.useEffect(()=>{let active=true;Promise.resolve(globalThis.__checkitRoutingFixture.pageGate).then(()=>{if(active)setPageLoading(false)});return()=>{active=false}},[]);${name==='InsightBuilderPage'?'useBlocker(false);':''}const params=useParams();const [search]=useSearchParams();return React.createElement('section',{'data-page':'${name}','data-page-loading':pageLoading},'${name}',JSON.stringify(params),props.type||'',search.get('id')||'',React.createElement(Outlet));}`;
     stub += `export default ${names[0]};`;
     return `import(${JSON.stringify(asModule(stub))})`;
   });
@@ -397,4 +405,72 @@ test('a system admin can open organization creation inside the admin shell', asy
   await until(() => document.querySelector('[data-page="NewOrganizationPage"]'));
   assert.ok(document.querySelector('[data-page="SystemAdminLayout"]'));
   assert.equal(document.querySelector('[data-page="AdminHeader"]'), null);
+});
+
+test('regular admin shell reveals header and routed content together after initial page data',async()=>{
+ let release;const pageGate=new Promise(resolve=>{release=resolve});
+ try {
+  await mount('/dashboard/ucsd',true,{role:'admin',assigned_institute:'ucsd'},{pageGate});
+  await until(()=>document.querySelector('.pendingShell [data-page="CollegeOverview"]'));
+  assert.ok(document.querySelector('.pendingShell [data-page="AdminHeader"]'));
+  assert.equal(document.querySelector('.pendingShell').hasAttribute('inert'),true);
+  assert.equal(document.querySelectorAll('.shellLoading [role="status"]').length,1);
+  await act(async()=>release());
+  await until(()=>!document.querySelector('.pendingShell'));
+  assert.ok(document.querySelector('[data-page="AdminHeader"]'));
+  assert.ok(document.querySelector('[data-page="CollegeOverview"]'));
+ }finally{release()}
+});
+
+test('switching software tabs keeps the navbar mounted and loads the entire region below it',async()=>{
+ await mount('/dashboard/ucsd',true,{role:'admin',assigned_institute:'ucsd'});
+ await until(()=>document.querySelector('[data-page="CollegeOverview"]')&&!document.querySelector('.pendingShell'));
+ const header=document.querySelector('[data-page="AdminHeader"]');
+ let release;const pageGate=new Promise(resolve=>{release=resolve});
+ globalThis.__checkitRoutingFixture.pageGate=pageGate;
+ try {
+  await act(async()=>{await router.navigate('/team')});
+  await until(()=>document.querySelector('.pendingShell [data-page="TeamPage"]'));
+  assert.equal(document.querySelector('[data-page="AdminHeader"]'),header);
+  assert.equal(header.closest('[inert]'),null);
+  assert.equal(document.querySelector('.shellLoading'),null);
+  assert.equal(document.querySelectorAll('.contentLoading [role="status"]').length,1);
+  await act(async()=>release());
+  await until(()=>!document.querySelector('.pendingShell'));
+  assert.equal(document.querySelector('[data-page="AdminHeader"]'),header);
+  assert.equal(document.querySelectorAll('[data-page="AdminHeader"]').length,1);
+ }finally{release()}
+});
+
+test('another software tab can be selected while the previous tab is still loading',async()=>{
+ await mount('/dashboard/ucsd',true,{role:'admin',assigned_institute:'ucsd'});
+ await until(()=>document.querySelector('[data-page="CollegeOverview"]')&&!document.querySelector('.pendingShell'));
+ const header=document.querySelector('[data-page="AdminHeader"]');
+ let release;const pageGate=new Promise(resolve=>{release=resolve});
+ globalThis.__checkitRoutingFixture.pageGate=pageGate;
+ try {
+  await act(async()=>{await router.navigate('/team')});
+  await until(()=>document.querySelector('.contentLoading'));
+  globalThis.__checkitRoutingFixture.pageGate=null;
+  await act(async()=>{await router.navigate('/insights-studio')});
+  await until(()=>document.querySelector('[data-page="InsightsStudio"]')&&!document.querySelector('.pendingShell'));
+  await act(async()=>release());
+  assert.equal(document.querySelector('[data-page="TeamPage"]'),null);
+  assert.equal(document.querySelector('[data-page="AdminHeader"]'),header);
+  assert.equal(document.querySelector('.shellLoading'),null);
+  assert.equal(document.querySelector('.contentLoading'),null);
+ }finally{release()}
+});
+
+for (const role of ['admin','viewer','field_operator','checkit_field_operator']) test(`${role} cannot open banner management by URL`,async()=>{
+ await mount('/institutes/banners/new',true,{role,assigned_institute:'ucsd'});
+ await until(()=>document.querySelector('[data-page="CollegeOverview"]'));
+ assert.equal(document.querySelector('[data-page="BannerEditorPage"]'),null);
+});
+test('System Admin can navigate from banner management to the banner editor',async()=>{
+ await mount('/institutes/banners',true,{role:'checkit_admin',assigned_institute:null});
+ await until(()=>document.querySelector('[data-page="BannersPage"]'));
+ await act(async()=>{await router.navigate('/institutes/banners/new')});
+ await until(()=>document.querySelector('[data-page="BannerEditorPage"]'));
+ assert.equal(document.querySelector('[data-page="AdminHeader"]'),null);
 });

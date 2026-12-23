@@ -35,3 +35,21 @@ All portal views preserve loaded content and drafts when browser tabs or windows
 Login repair (`20261221060000_fix_login_access_status.sql`): the MFA pre-request hook permits the two authenticated, self-only member/organization status RPCs used by the portal guard. Previously, a password-only session waiting for MFA could read readiness but received 42501 on these diagnostics, which the UI treated as a verification failure and redirected to the public website. The repair retains the hook OID, owner, grants, all existing enrollment exceptions, MFA requirements, RLS and management restrictions. Run `python3 supabase/tests/run_login_access_status.py` for the real-MFA disposable-database regression suite. No frontend deployment is required for this database repair.
 
 Transportation's fresh password sign-in now navigates to its existing `DEFAULT_ADMIN_ROUTE` with history replacement, matching the existing-session sign-in gate and Occupancy behavior. The old `/map` destination displayed the public map after a successful login. This frontend change is local and requires the normal website publication; the database login repair above is already independent of that deployment.
+
+
+## Organization billing and contract details
+
+The desktop organization Details panel includes manually maintained Billing and Contract sections. Billing records status, billing email, currency code, amount per billing cycle, cycle, next invoice date, payment terms and notes. Contract records status, reference, start/end/renewal dates, automatic renewal, renewal/notice terms and notes. These fields do not charge customers, generate invoices or determine contract status automatically. Empty fields remain unrecorded; no commercial facts are inferred for existing organizations.
+
+Apply `20261222010000_organization_billing_contract.sql` to each platform before publishing its website. This migration was applied and verified on Occupancy and Transportation on 2026-12-22. Transactional checks preserved all existing organization, member and customer detail records. Production REST checks deny anonymous commercial writes. Website publication is tracked separately in the release verification artifacts. The new save RPC retains the existing System Admin, full-sign-in, suspension, review isolation, lock and optimistic version checks. Contacts and commercial fields save atomically, and commercial changes add an Activity event without copying sensitive amounts or notes into the journal. Legacy contact-only callers preserve saved commercial details. Missing migration setup disables Save with a setup message. Member/invitation refreshes preserve the commercial draft. Saving commercial metadata creates the same retained record as saving contacts, so existing empty-only organization removal rules continue to apply.
+
+Validation adds commercial save, invalid input, stale version, explicit clearing, audit and authority tests to the disposable `run_system_admin_operations.py` suites on both platforms, plus client save/receipt validation tests.
+
+
+Organization details now includes a search across all assigned members and pending invitations by name, email or displayed role. Organization admins and Members each show five people per page with independent Previous/Next controls, page numbers and result ranges. Searching returns both lists to their first page and filters before pagination; opening another organization starts a fresh search. Member refreshes keep commercial drafts and clamp pages to available results. These are local website changes; no new database migration or Vercel publication is included.
+
+
+System Admin now shares the page loading behavior documented in [regular-admin-loading.md](regular-admin-loading.md): full-screen loading on fresh entry, then sidebar-preserving workspace loading on navigation. Page imports and initial organization, team and activity requests settle before the workspace is revealed. Mutations, member dialogs and background requests retain their existing local progress behavior. This is a local frontend change with no database migration or publication.
+
+
+The new Banners area follows the supplied manager/editor reference and uses the existing System Admin Activity journal. See [banners.md](banners.md) for audience/schedule rules, customer delivery and the new local migration.

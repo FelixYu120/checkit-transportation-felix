@@ -88,8 +88,7 @@
   min-width: 0;
   min-height: 0;
   margin-top: 10px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   border-top: 1px solid var(--checkit-border, #d0dad2);
   border-left: 1px solid var(--checkit-border, #d0dad2);
   border-top-left-radius: 26px;
@@ -117,3 +116,7 @@
 @media (prefers-reduced-motion: reduce) {
   .navItem { transition: none; }
 }
+
+.navigationSlot { display: flex; min-width: 0; min-height: 0; }
+.navigationSlot > .sidebar { flex: 1; }
+.workspaceContent { overflow-y: auto; overscroll-behavior: contain; }

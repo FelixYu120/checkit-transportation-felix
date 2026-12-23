@@ -36,7 +36,9 @@ create temp table original_access_oids as select oid,proname from pg_proc where 
 sql += '\n' + migration('20261221030000_organization_archive.sql')
 sql += '\n' + (tests / 'system_admin_operations_fixture.sql').read_text()
 sql += '\n' + migration('20261221040000_system_admin_operations.sql')
-sql += '\n' + (tests / 'system_admin_operations.sql').read_text()
+sql += '\n' + migration('20261222010000_organization_billing_contract.sql')
+sql += '\n' + (tests / 'system_admin_operations.sql').read_text().replace('rollback;', '')
+sql += '\n' + (tests / 'organization_billing_contract.sql').read_text()
 
 with tempfile.TemporaryDirectory(prefix='checkit-org-remove-test-', dir='/private/tmp') as directory:
     root = Path(directory)

@@ -652,7 +652,7 @@ const TeamPage = () => {
   };
 
   return (
-    <main className={styles.teamShell}>
+    <main className={styles.teamShell} data-page-loading={loading || Boolean(currentUserId && !error && !workspace && !workspaceError)}>
       <section className={styles.teamHeader}>
         <div>
           <h1>Teams</h1>

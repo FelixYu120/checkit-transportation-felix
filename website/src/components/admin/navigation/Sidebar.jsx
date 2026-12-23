@@ -1,3 +1,4 @@
+import CustomerBanner from '../banners/CustomerBanner.jsx';
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import { NavLink, useParams, useLocation } from "react-router-dom";
 import { Search, ArrowLeft, ChevronDown, ChevronRight, Menu, X } from "lucide-react";
@@ -89,7 +90,7 @@ const Sidebar = () => {
                 <span>{mobileOpen ? "Close" : "Search"}</span>
             </button>
 
-            <div className={`${styles.sidebar} ${!mobileOpen ? styles.retracted : ""}`}>
+            <div className={`${styles.sidebar} ${!mobileOpen ? styles.retracted : ""}`} data-page-loading={loading}>
                 <div className={styles.sidebarHeader}>
                     <div className={styles.navigationControls}>
                         {profile?.role === 'checkit_admin' && (
@@ -192,6 +193,7 @@ const Sidebar = () => {
                         })
                     )}
                 </div>
+                <CustomerBanner />
             </div>
         </>
     );

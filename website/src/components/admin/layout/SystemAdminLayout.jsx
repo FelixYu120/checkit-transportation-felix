@@ -1,6 +1,8 @@
-import React, { useRef, useState } from 'react';
+import DashboardLoadingBoundary from './DashboardLoadingBoundary.jsx';
+import LoadingIndicator from '../controls/LoadingIndicator.jsx';
+import React, { Suspense, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Archive, Clock3, ArrowLeft, Building2, LogOut, Plus, UsersRound } from 'lucide-react';
+import { Archive, Clock3, ArrowLeft, Building2, LogOut, Plus, UsersRound, Megaphone } from 'lucide-react';
 import supabase from '../../helper/SupabaseClients';
 import { signOutAccount } from '../../authentication/signOut.js';
 import { clearPortalCache } from '../../authentication/portalExit.js';
@@ -29,8 +31,7 @@ export default function SystemAdminLayout() {
     } finally { signOutPending.current = false; setSigningOut(false); }
   };
   if (profile?.role !== 'checkit_admin') return null;
-  return <div className={styles.shell}>
-    <aside className={styles.sidebar} aria-label="System admin">
+  const navigation = <aside className={styles.sidebar} aria-label="System admin">
       <Link to="/institutes" state={{ returnTo }} className={styles.brand} aria-label="CheckIt system admin home">
         <img src="/checkit-logo.png" alt="CheckIt" />
         <span className={styles.adminBadge}>Admin</span>
@@ -46,6 +47,7 @@ export default function SystemAdminLayout() {
           <UsersRound size={18} aria-hidden="true" /><span>Team</span>
         </NavLink>
         <NavLink to="/institutes/archived" state={{ returnTo }} className={({ isActive }) => `${styles.navItem} ${isActive ? styles.active : ''}`}><Archive size={18} aria-hidden="true" /><span>Archived organizations</span></NavLink>
+        <NavLink to="/institutes/banners" state={{ returnTo }} className={({ isActive }) => `${styles.navItem} ${isActive ? styles.active : ''}`}><Megaphone size={18} aria-hidden="true" /><span>Banners</span></NavLink>
         <NavLink to="/institutes/activity" state={{ returnTo }} className={({ isActive }) => `${styles.navItem} ${isActive ? styles.active : ''}`}><Clock3 size={18} aria-hidden="true" /><span>Activity</span></NavLink>
       </nav>
       <div className={styles.footer}>
@@ -55,7 +57,10 @@ export default function SystemAdminLayout() {
         </button>
         {error && <p className={styles.error} role="alert">{error}</p>}
       </div>
-    </aside>
-    <div className={styles.workspace}><Outlet /></div>
-  </div>;
+    </aside>;
+  return <DashboardLoadingBoundary fullPage pageKey={location} header={navigation}
+    layoutClassName={styles.shell} headerClassName={styles.navigationSlot}
+    bodyClassName={styles.workspace} contentClassName={styles.workspaceContent}>
+    <Suspense key={location.key} fallback={<LoadingIndicator label="Loading page" />}><Outlet /></Suspense>
+  </DashboardLoadingBoundary>;
 }

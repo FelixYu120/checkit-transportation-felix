@@ -12,6 +12,7 @@ import { signOutAccount } from '../authentication/signOut.js';
 const ProfileDropdown = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [profile, setProfile] = useState({});
+  const [initialLoading, setInitialLoading] = useState(Boolean(supabase));
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
   const signOutPending = useRef(false);
@@ -27,6 +28,7 @@ const ProfileDropdown = () => {
         const result = await fetchCurrentProfile(supabase);
         if (active && request === version) { profileUserId = result.profile?.id; setProfile(result.profile); }
       } catch { if (active && request === version) setProfile({}); }
+      finally { if (active && request === version) setInitialLoading(false); }
     };
     const refresh = () => { if (document.visibilityState !== 'hidden') void load(); };
     void load();
@@ -90,7 +92,7 @@ const ProfileDropdown = () => {
 
   return (
     <>
-      <div className={styles.dropdownContainer} ref={dropdownRef}>
+      <div className={styles.dropdownContainer} ref={dropdownRef} data-page-loading={initialLoading}>
         <button type="button" onClick={() => setIsOpen(!isOpen)} className={styles.profileTrigger}
           aria-label="Profile menu" aria-expanded={isOpen} aria-controls={isOpen ? 'account-profile-menu' : undefined}>
           <ProfileAvatar profile={profile} className={styles.profileAvatar} fallback={<User size={20} />} />

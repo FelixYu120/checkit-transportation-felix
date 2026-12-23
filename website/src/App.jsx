@@ -1,3 +1,6 @@
+import PortalBannersProvider from './components/admin/banners/PortalBannersProvider.jsx';
+import DashboardLoadingBoundary from './components/admin/layout/DashboardLoadingBoundary.jsx';
+import LoadingIndicator from './components/admin/controls/LoadingIndicator.jsx';
 import EmailLinkConfirmation from './components/authentication/EmailLinkConfirmation.jsx';
 import {readMfaStatus,needsMfa} from './components/authentication/mfa.js';
 import React, { useState, useEffect, lazy, Suspense } from 'react';
@@ -31,6 +34,8 @@ const SystemAdminLayout = lazy(() => import('./components/admin/layout/SystemAdm
 const SystemAdminActivityPage = lazy(() => import('./components/admin/pages/SystemAdminActivityPage.jsx'));
 const SystemAdminTeamPage = lazy(() => import('./components/admin/team/SystemAdminTeamPage.jsx'));
 const NewOrganizationPage = lazy(() => import('./components/admin/pages/NewOrganizationPage.jsx'));
+const BannersPage = lazy(() => import('./components/admin/banners/BannersPage.jsx'));
+const BannerEditorPage = lazy(() => import('./components/admin/banners/BannerEditorPage.jsx'));
 import { PortalProfileContext, usePortalProfile } from './lib/portalProfile.js';
 import { DEFAULT_ADMIN_ROUTE } from './components/admin/routing/AdminRouteUtils.jsx';
 
@@ -167,13 +172,15 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
         location.pathname.startsWith('/team') ||
         location.pathname.startsWith('/institutes');
 
+    const isRegularAdminRoute = isAdminRoute && !isSystemAdminRoute;
+
     const shell = (
-        <div className={styles.appLayout} style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
+        <div className={styles.appLayout} style={{ display: 'flex', flexDirection: 'column', height: isRegularAdminRoute ? '100%' : '100vh' }}>
             
-            {!isAuthenticationPath(location.pathname) && !isSystemAdminRoute && (isLoggedIn && isAdminRoute ? <AdminHeader /> : <Header />)}
+            {!isAuthenticationPath(location.pathname) && !isSystemAdminRoute && !isRegularAdminRoute && (isLoggedIn && isAdminRoute ? <AdminHeader /> : <Header />)}
             
             <div className={styles.mainContent} style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
-                <Suspense fallback={<div role="status" style={{ padding: 24 }}>Loading page…</div>}>
+                <Suspense fallback={<LoadingIndicator label="Loading page" />}>
                 <Routes>
 
                     {/* ------------------- HOME / MAP ------------------- */}
@@ -225,6 +232,9 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
                         <Route path="team" element={<SystemAdminTeamPage />} />
                         <Route path="archived" element={<InstitutesPage archived />} />
                         <Route path="activity" element={<SystemAdminActivityPage />} />
+                        <Route path="banners" element={<BannersPage />} />
+                        <Route path="banners/new" element={<BannerEditorPage />} />
+                        <Route path="banners/:bannerId" element={<BannerEditorPage />} />
                     </Route>
 
                     {/* ------------------- STATIC PAGES ------------------- */}
@@ -251,7 +261,7 @@ function AppShell({ isLoggedIn, setIsLoggedIn }) {
     );
 
     return isAdminRoute
-        ? <AnalyticsAccessRoute isLoggedIn={isLoggedIn}>{shell}</AnalyticsAccessRoute>
+        ? <AnalyticsAccessRoute isLoggedIn={isLoggedIn}>{isSystemAdminRoute ? shell : <PortalBannersProvider><DashboardLoadingBoundary fullPage pageKey={location} header={<AdminHeader />}>{shell}</DashboardLoadingBoundary></PortalBannersProvider>}</AnalyticsAccessRoute>
         : shell;
 }
 

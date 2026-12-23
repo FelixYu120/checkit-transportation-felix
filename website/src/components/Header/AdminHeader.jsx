@@ -1,3 +1,4 @@
+import BannerNotifications from '../admin/banners/BannerNotifications.jsx';
 import styles from './AdminHeader.module.css'
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import React, { useState } from 'react';
@@ -55,6 +56,7 @@ function AdminHeader() {
             </nav>
 
             <div className={styles.rightSection}>
+                <BannerNotifications />
                 <ProfileDropdown />
             </div>
 

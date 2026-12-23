@@ -51,7 +51,7 @@ export default function SystemAdminTeamPage() {
       `${member.full_name || ''} ${member.email || ''}`.toLowerCase().includes(token)));
   }, [members, query]);
   if (profile?.role !== 'checkit_admin') return null;
-  return <main className={styles.page} aria-labelledby="system-team-title">
+  return <main className={styles.page} aria-labelledby="system-team-title" data-page-loading={loading}>
     <header className={styles.header}>
       <h1 id="system-team-title">Team</h1>
       <p className={styles.subtitle}>{loading ? 'System admins' : `${members.length} system ${members.length === 1 ? 'admin' : 'admins'}`}</p>

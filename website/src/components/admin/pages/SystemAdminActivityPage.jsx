@@ -26,7 +26,7 @@ export default function SystemAdminActivityPage() {
     finally { if (generation.current === current) { pending.current = false; setMoreLoading(false); } }
   };
   if (profile?.role !== 'checkit_admin') return null;
-  return <main className={styles.page} aria-labelledby="activity-title"><header className={styles.header}><h1 id="activity-title">Activity history</h1><p className={styles.subtitle}>Admin changes and sign-in history</p></header>
+  return <main className={styles.page} aria-labelledby="activity-title" data-page-loading={loading}><header className={styles.header}><h1 id="activity-title">Activity history</h1><p className={styles.subtitle}>Admin changes and sign-in history</p></header>
     <div className={styles.toolbar}><label className={styles.search}><Search size={17} aria-hidden="true" /><input type="search" aria-label="Search activity" placeholder="Search people or activity" maxLength={150} value={query} onChange={event => setQuery(event.target.value)} /></label></div>
     {error && <p role="alert" className={styles.formError}>{error}</p>}
     {loading ? <p className={styles.empty} role="status">Loading activity…</p> : <>

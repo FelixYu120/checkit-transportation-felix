@@ -16,7 +16,7 @@ const routerUrl = import.meta.resolve('react-router-dom');
 const asModule = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const originalTeam = [{ id: 'system-a', full_name: 'Alice Admin', email: 'alice@example.test', role: 'checkit_admin' }, { id: 'system-b', full_name: 'Ben Admin', email: 'ben@example.test', role: 'checkit_admin' }];
 const team = globalThis.__systemAdminTeamFixture = { members: originalTeam.map(member => ({ ...member })), failure: null, gate: null, calls: 0, reviews: [], removals: [], reviewError: null, removalError: null, removalGate: null };
-const ops = { statusCalls: [], error: null, gate: null, details: null, saves: [], activities: [], activityCalls: [], activityGate: null };
+const ops = { statusCalls: [], error: null, gate: null, details: null, saves: [], activities: [], activityCalls: [], activityGate: null, activityModuleGate: null };
 const orgInvites = globalThis.__organizationInvitesFixture = { calls: [], gate: null, setupError: null, failures: {}, pending: [], resends: [], revocations: [], revokeError: null, pendingError: null };
 const lifecycle = { enabled: false, reviews: [], calls: [], error: null, gate: null };
 const invitations = globalThis.__systemAdminInvitesFixture = { calls: [], error: null, gate: null };
@@ -76,10 +76,10 @@ globalThis.__institutesPageClient = {
       member.suspended_at=input.suspend?'2026-12-21T12:00:00Z':null;
       return {data:{...member,confirmation_name:member.full_name,version:'new-member-version',is_self:false}};
     }
-    if (name === 'system_admin_organization_details') return {data:ops.details||{institute_id:input.target_institute,full_name:'First Campus',contacts:[],onboarding_status:'not_started',version:'0',area_count:2,location_count:3,device_count:2,location_label:'Rooms',members:[{id:'ordinary',full_name:'Ordinary Member',email:'ordinary@example.test',role:'admin',suspended_at:null}]}};
-    if (name === 'save_system_admin_organization_details') {
+    if (name === 'system_admin_organization_details') return {data:ops.details||{institute_id:input.target_institute,full_name:'First Campus',commercial:{},contacts:[],onboarding_status:'not_started',version:'0',area_count:2,location_count:3,device_count:2,location_label:'Rooms',members:[{id:'ordinary',full_name:'Ordinary Member',email:'ordinary@example.test',role:'admin',suspended_at:null}]}};
+    if (name === 'save_system_admin_organization_details' || name === 'save_system_admin_organization_commercial') {
       ops.saves.push(input);if(ops.gate)await ops.gate;if(ops.error)return {error:ops.error};
-      ops.details={institute_id:input.target_institute,full_name:'First Campus',contacts:input.contacts,onboarding_status:input.onboarding_status,version:'1',members:[],area_count:2,location_count:3,device_count:2};
+      ops.details={institute_id:input.target_institute,full_name:'First Campus',commercial:input.commercial||{},contacts:input.contacts,onboarding_status:input.onboarding_status,version:'1',members:[],area_count:2,location_count:3,device_count:2};
       return {data:ops.details};
     }
     if (name === 'system_admin_activity') {
@@ -111,6 +111,10 @@ async function component(file) {
   return (await import(asModule(code.replace(/(import\s+([\s\S]*?)\s+from\s*)['"]([^'"]+)['"]/g, (_match, prefix, clause, specifier) => {
     let target;
     if (specifier === 'react') target = reactUrl;
+    else if (specifier === 'react-dom') target = import.meta.resolve('react-dom');
+    else if (specifier.endsWith('.css')) target = asModule('export default new Proxy({}, {get:(_,key)=>String(key)});');
+    else if (specifier.includes('DashboardLoadingBoundary')) target = asModule('export default globalThis.__systemLoadingBoundary;');
+    else if (specifier.includes('LoadingIndicator')) target = asModule('export default globalThis.__systemLoadingIndicator;');
     else if (specifier === 'react-router-dom') target = routerUrl;
     else if (specifier.includes('RevokeOrganizationInvitationDialog')) target = asModule('export default globalThis.__revokeOrganizationInvitationDialog;');
     else if (specifier.includes('InviteOrganizationMembersDialog')) target = asModule('export default globalThis.__inviteOrganizationMembersDialog;');
@@ -121,6 +125,8 @@ async function component(file) {
       export const revokeOrganizationInvitation=async(_client,id,invitation,email)=>{const fixture=globalThis.__organizationInvitesFixture;fixture.revocations.push({id,memberId:invitation.id,email});if(fixture.gate)await fixture.gate;if(fixture.revokeError)throw fixture.revokeError;fixture.pending=fixture.pending.map(entry=>entry.id===invitation.id?{...entry,status:'revoked'}:entry);return {id:invitation.id,status:'revoked'};};
       export const fetchOrganizationInvitationSetup=async(_client,id)=>{const fixture=globalThis.__organizationInvitesFixture;if(fixture.setupError)throw fixture.setupError;return {organization:{institute_id:id,full_name:'First Campus'},roles:[{value:'custom:viewer',label:'Viewer'},{value:'admin',label:'Admin'}],groups:[],locations:[],canGrantAll:true};};
       export const inviteOrganizationMember=async(_client,id,options)=>{const fixture=globalThis.__organizationInvitesFixture;fixture.calls.push({id,...options});if(fixture.gate)await fixture.gate;if(fixture.failures[options.email])throw new Error(fixture.failures[options.email]);return {ok:true,email:options.email,role:'field_operator'};};`);
+    else if (specifier.includes('OrganizationCommercialFields')) target = asModule('export default globalThis.__organizationCommercialFields;');
+    else if (specifier.includes('organizationCommercial.js')) target = new URL('./organizationCommercial.js', import.meta.url).href;
     else if (specifier.includes('systemAdminOperations')) target = new URL('./systemAdminOperations.js', import.meta.url).href;
     else if (specifier.includes('MemberStatusDialog')) target = asModule('export default globalThis.__memberStatusDialog;');
     else if (specifier.includes('OrganizationDetailsPanel')) target = asModule('export default globalThis.__organizationDetailsPanel;');
@@ -147,7 +153,6 @@ async function component(file) {
     else if (specifier.includes('portalExit.js')) target = asModule('export const clearPortalCache=()=>{};');
     else if (specifier.includes('portalAccess.js')) target = asModule('export const clearPromiStorage=()=>{};');
     else if (specifier.includes('SupabaseClients')) target = asModule('export default globalThis.__institutesPageClient;');
-    else if (specifier.endsWith('.css')) target = asModule('export default new Proxy({}, {get:(_,key)=>String(key)});');
     else if (specifier === 'lucide-react') target = asModule(`import React from ${JSON.stringify(reactUrl)};` + clause.match(/\{([^}]+)\}/)[1].split(',').map(name => `export const ${name.trim()}=()=>React.createElement('span',{'aria-hidden':true});`).join(''));
     else if (specifier.includes('NotificationBell') || specifier.includes('ProfileDropdown')) target = asModule('export default ()=>null;');
     else throw new Error('Unexpected Institutes import: ' + specifier);
@@ -162,11 +167,19 @@ globalThis.__memberStatusDialog = await component('../components/admin/team/Memb
 globalThis.__orgInvitePickers = await component('../components/admin/team/TeamGroups.jsx');
 globalThis.__inviteOrganizationMembersDialog = await component('../components/admin/team/InviteOrganizationMembersDialog.jsx');
 globalThis.__revokeOrganizationInvitationDialog = await component('../components/admin/team/RevokeOrganizationInvitationDialog.jsx');
+globalThis.__organizationCommercialFields = await component('../components/admin/pages/OrganizationCommercialFields.jsx');
 globalThis.__organizationDetailsPanel = await component('../components/admin/pages/OrganizationDetailsPanel.jsx');
 const ActivityPage = await component('../components/admin/pages/SystemAdminActivityPage.jsx');
+const createLazyActivityPage = () => React.lazy(async () => {
+  if (ops.activityModuleGate) await ops.activityModuleGate;
+  return { default: ActivityPage };
+});
+let LazyActivityPage = createLazyActivityPage();
 const InstitutesPage = await component('../components/admin/pages/InstitutesPage.jsx');
 globalThis.__removeSystemAdminDialog = await component('../components/admin/team/RemoveSystemAdminDialog.jsx');
 const SystemAdminTeamPage = await component('../components/admin/team/SystemAdminTeamPage.jsx');
+globalThis.__systemLoadingIndicator = await component('../components/admin/controls/LoadingIndicator.jsx');
+globalThis.__systemLoadingBoundary = await component('../components/admin/layout/DashboardLoadingBoundary.jsx');
 const SystemAdminLayout = await component('../components/admin/layout/SystemAdminLayout.jsx');
 let root;
 async function render(role = 'checkit_admin', path = '/institutes', returnTo = '/dashboard/ucsd') {
@@ -174,7 +187,7 @@ async function render(role = 'checkit_admin', path = '/institutes', returnTo = '
   if (!root) root = createRoot(document.getElementById('root'));
   await act(async () => root.render(React.createElement(MemoryRouter, { initialEntries: [{ pathname: path, state: { returnTo } }] },
     React.createElement(PortalProfileContext.Provider, { value: { id: 'current', role } },
-      React.createElement(Routes, null, React.createElement(Route, { path: '/institutes', element: React.createElement(SystemAdminLayout) }, React.createElement(Route, { index: true, element: React.createElement(InstitutesPage) }), React.createElement(Route, { path: 'archived', element: React.createElement(InstitutesPage, { archived: true }) }), React.createElement(Route, { path: 'activity', element: React.createElement(ActivityPage) }), React.createElement(Route, { path: 'team', element: React.createElement(SystemAdminTeamPage) }), React.createElement(Route, { path: 'new', element: React.createElement(NewOrganizationPage) })))))));
+      React.createElement(Routes, null, React.createElement(Route, { path: '/institutes', element: React.createElement(SystemAdminLayout) }, React.createElement(Route, { index: true, element: React.createElement(InstitutesPage) }), React.createElement(Route, { path: 'archived', element: React.createElement(InstitutesPage, { archived: true }) }), React.createElement(Route, { path: 'activity', element: React.createElement(LazyActivityPage) }), React.createElement(Route, { path: 'team', element: React.createElement(SystemAdminTeamPage) }), React.createElement(Route, { path: 'new', element: React.createElement(NewOrganizationPage) })))))));
 }
 async function until(check) {
   for (let i = 0; i < 100; i++) {
@@ -185,8 +198,9 @@ async function until(check) {
 }
 afterEach(async () => {
   if (root) await act(async () => root.unmount()); root = null;
+  LazyActivityPage = createLazyActivityPage();
   Object.assign(orgInvites, { calls: [], gate: null, setupError: null, failures: {}, pending: [], resends: [], revocations: [], revokeError: null, pendingError: null });
-  Object.assign(ops, { statusCalls: [], error: null, gate: null, details: null, saves: [], activities: [], activityCalls: [], activityGate: null });
+  Object.assign(ops, { statusCalls: [], error: null, gate: null, details: null, saves: [], activities: [], activityCalls: [], activityGate: null, activityModuleGate: null });
   Object.assign(lifecycle, { enabled: false, reviews: [], calls: [], error: null, gate: null });
   Object.assign(invitations, { calls: [], error: null, gate: null });
   Object.assign(creation, { calls: [], error: null, gate: null });
@@ -199,7 +213,7 @@ after(() => dom.window.close());
 test('system admin has organization, team, archive and activity navigation with searchable organization rows', async () => {
   await render();
   await until(() => document.querySelectorAll('tbody tr').length === 2);
-  assert.deepEqual([...document.querySelectorAll('nav a')].map(link => link.textContent), ['Organizations', 'Team', 'Archived organizations', 'Activity']);
+  assert.deepEqual([...document.querySelectorAll('nav a')].map(link => link.textContent), ['Organizations', 'Team', 'Archived organizations', 'Banners', 'Activity']);
   assert.equal(document.querySelector('nav a[href="/institutes"]').getAttribute('aria-current'), 'page');
   assert.equal(document.querySelector('h1').textContent, 'Organizations');
   assert.equal(document.querySelector('input[type="search"]').getAttribute('aria-label'), 'Search organizations');
@@ -846,4 +860,191 @@ test('returning to system Team preserves its search and open invitation draft', 
   assert.equal(document.querySelectorAll('tbody tr').length, 1);
   assert.equal(document.querySelector('[aria-label="Home organization"]'), invite);
   assert.equal(document.querySelector('[aria-label="System admin team"]').getAttribute('aria-busy'), 'false');
+});
+
+async function openCommercialPanel() {
+ await render(); await until(()=>document.querySelector('[aria-label="Details for First Campus"]'));
+ await act(async()=>document.querySelector('[aria-label="Details for First Campus"]').click());
+ await until(()=>document.querySelector('[aria-label="Billing"]'));
+}
+async function editCommercial(label, value) {
+ const field=[...document.querySelectorAll('dialog label')].find(node=>node.firstChild.textContent===label).querySelector('input,select,textarea');
+ await act(async()=>{
+  const prototype=field.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:field.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype,'value').set.call(field,value);
+  field.dispatchEvent(new dom.window.Event(field.tagName==='SELECT'?'change':'input',{bubbles:true}));
+ }); return field;
+}
+test('billing and contract fields save with contacts and retain a failed draft', async()=>{
+ await openCommercialPanel();
+ assert.equal(document.querySelector('[aria-label="Billing"] select').value,'');
+ await editCommercial('Amount per billing cycle','1200.50'); await editCommercial('Currency code','USD');
+ await editCommercial('Billing status','Current'); await editCommercial('Contract status','Signed');
+ const notes=await editCommercial('Renewal and notice terms','30 days notice');
+ ops.error={code:'40001'};
+ await submitMemberRemoval(); await until(()=>document.querySelector('[role="alert"]'));
+ assert.equal(notes.value,'30 days notice'); assert.equal(ops.saves.length,1);
+ assert.equal(ops.saves[0].commercial.amount,'1200.50'); assert.equal(ops.saves[0].commercial.contract_status,'Signed');
+ assert.equal([...document.querySelectorAll('button')].find(button=>button.textContent==='Save details').disabled,true);
+});
+test('billing setup missing preserves the panel and blocks writes',async()=>{
+ ops.details={institute_id:'a',full_name:'First Campus',contacts:[],members:[],onboarding_status:'not_started',version:'0'};
+ await openCommercialPanel();
+ assert.match(document.querySelector('[role="alert"]').textContent,/setup is not finished/);
+ assert.equal(document.querySelector('[aria-label="Billing"] select').disabled,true);
+ assert.equal([...document.querySelectorAll('button')].find(button=>button.textContent==='Save details').disabled,true);
+});
+
+function pagedMemberFixture() {
+ const members = [
+  ...Array.from({length:7}, (_,index)=>({id:`admin-${index}`,full_name:`Admin ${index+1}`,email:`admin${index+1}@example.test`,role:'admin'})),
+  ...Array.from({length:13}, (_,index)=>({id:`member-${index}`,full_name:`Person ${index+1}`,email:`person${index+1}@example.test`,role:'field_operator',role_name:index%2===0?'Analyst':'Viewer'})),
+ ];
+ ops.details={institute_id:'a',full_name:'First Campus',contacts:[],members,commercial:{},onboarding_status:'not_started',version:'0'};
+ return members;
+}
+async function searchOrganizationMembers(value) {
+ const input=document.querySelector('[aria-label="Search organization members"]');
+ await act(async()=>{
+  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(input,value);
+  input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
+ });
+}
+const memberNames = title => [...document.querySelectorAll(`[aria-label="${title}"] li strong`)].map(node=>node.textContent);
+test('each organization member section pages five people at a time with independent boundaries',async()=>{
+ pagedMemberFixture(); await openCommercialPanel();
+ assert.deepEqual(memberNames('Members'),['Person 1','Person 2','Person 3','Person 4','Person 5']);
+ assert.deepEqual(memberNames('Organization admins'),['Admin 1','Admin 2','Admin 3','Admin 4','Admin 5']);
+ assert.equal(document.querySelector('[aria-label="Members: previous page"]').disabled,true);
+ await act(async()=>document.querySelector('[aria-label="Members: next page"]').click());
+ assert.deepEqual(memberNames('Members'),['Person 6','Person 7','Person 8','Person 9','Person 10']);
+ assert.deepEqual(memberNames('Organization admins'),['Admin 1','Admin 2','Admin 3','Admin 4','Admin 5']);
+ await act(async()=>document.querySelector('[aria-label="Members: next page"]').click());
+ assert.deepEqual(memberNames('Members'),['Person 11','Person 12','Person 13']);
+ assert.equal(document.querySelector('[aria-label="Members: next page"]').disabled,true);
+ assert.match(document.querySelector('[aria-label="Members"]').textContent,/11–13 of 13/);
+ await act(async()=>document.querySelector('[aria-label="Organization admins: next page"]').click());
+ assert.deepEqual(memberNames('Organization admins'),['Admin 6','Admin 7']);
+ await act(async()=>document.querySelector('[aria-label="Members: previous page"]').click());
+ assert.deepEqual(memberNames('Members'),['Person 6','Person 7','Person 8','Person 9','Person 10']);
+});
+test('member search covers all pages, names, emails, roles and pending invitations',async()=>{
+ pagedMemberFixture();
+ orgInvites.pending=[{id:'pending-search',full_name:'Taylor Pending',email:'pending-search@example.test',role:'field_operator',role_name:'Viewer',status:'pending'}];
+ await openCommercialPanel();
+ await editCommercial('Payment terms','Net 30');
+ await act(async()=>document.querySelector('[aria-label="Members: next page"]').click());
+ await searchOrganizationMembers(' PERSON13@EXAMPLE.TEST ');
+ assert.deepEqual(memberNames('Members'),['Person 13']);
+ assert.equal(document.querySelector('[aria-label="Members pages"]'),null);
+ await searchOrganizationMembers('analyst');
+ assert.deepEqual(memberNames('Members'),['Person 1','Person 3','Person 5','Person 7','Person 9']);
+ await act(async()=>document.querySelector('[aria-label="Members: next page"]').click());
+ assert.deepEqual(memberNames('Members'),['Person 11','Person 13']);
+ await searchOrganizationMembers('Taylor');
+ assert.deepEqual(memberNames('Members'),['Taylor Pending']);
+ assert.ok(document.querySelector('[aria-label="Resend invite to pending-search@example.test"]'));
+ await searchOrganizationMembers('no such person');
+ assert.match(document.querySelector('[aria-label="Members"]').textContent,/No matches/);
+ assert.equal(document.querySelector('[aria-label="Members pages"]'),null);
+ await searchOrganizationMembers('');
+ assert.deepEqual(memberNames('Members'),['Person 1','Person 2','Person 3','Person 4','Person 5']);
+ assert.equal([...document.querySelectorAll('dialog label')].find(node=>node.firstChild.textContent==='Payment terms').querySelector('input').value,'Net 30');
+});
+test('a member refresh clamps the current page when the list gets smaller',async()=>{
+ const members=pagedMemberFixture();
+ ops.details.members=members.filter(person=>person.role!=='admin').slice(0,10);
+ orgInvites.pending=[{id:'last-invite',full_name:'Last Invite',email:'last@example.test',role:'field_operator',status:'pending'}];
+ await openCommercialPanel();
+ await act(async()=>document.querySelector('[aria-label="Members: next page"]').click());
+ await act(async()=>document.querySelector('[aria-label="Members: next page"]').click());
+ assert.deepEqual(memberNames('Members'),['Last Invite']);
+ ops.details={...ops.details,members:[]};
+ await act(async()=>document.querySelector('[aria-label="Resend invite to last@example.test"]').click());
+ await until(()=>document.querySelector('[aria-label="Resend invite to last@example.test"]')?.disabled===false);
+ assert.deepEqual(memberNames('Members'),['Last Invite']);
+ assert.match(document.querySelector('[aria-label="Members"]').textContent,/1–1 of 1/);
+ assert.equal(document.querySelector('[aria-label="Members pages"]'),null);
+});
+test('opening another organization starts its member directory with no search or page state',async()=>{
+ pagedMemberFixture(); await openCommercialPanel();
+ await searchOrganizationMembers('Person');
+ await act(async()=>document.querySelector('[aria-label="Members: next page"]').click());
+ await act(async()=>document.querySelector('[aria-label="Close organization details"]').click());
+ ops.details={...ops.details,institute_id:'b',full_name:'Empty Campus'};
+ await act(async()=>document.querySelector('[aria-label="Details for Empty Campus"]').click());
+ await until(()=>document.querySelector('[aria-label="Search organization members"]'));
+ assert.equal(document.querySelector('[aria-label="Search organization members"]').value,'');
+ assert.deepEqual(memberNames('Members'),['Person 1','Person 2','Person 3','Person 4','Person 5']);
+});
+
+test('a fresh System Admin visit hides navigation until its complete page is ready',async()=>{
+ let release;state.gate=new Promise(resolve=>{release=resolve});
+ try {
+  await render();await until(()=>document.querySelector('.shellLoading'));
+  const navigation=document.querySelector('[aria-label="System admin"]');
+  assert.ok(navigation.closest('[inert]'));
+  assert.ok(document.querySelector('.pendingShell [aria-labelledby="institutes-title"]'));
+  assert.equal(document.querySelectorAll('.shellLoading [role="status"]').length,1);
+  await act(async()=>release());
+  await until(()=>!document.querySelector('.pendingShell'));
+  assert.equal(document.querySelector('[aria-label="System admin"]'),navigation);
+  assert.equal(navigation.closest('[inert]'),null);
+  assert.equal(document.querySelectorAll('tbody tr').length,2);
+ }finally{release()}
+});
+test('System Admin navigation remains usable while Team and Activity load together in the workspace',async()=>{
+ await render();await until(()=>document.querySelectorAll('tbody tr').length===2&&!document.querySelector('.pendingShell'));
+ const navigation=document.querySelector('[aria-label="System admin"]');
+ let releaseTeam;team.gate=new Promise(resolve=>{releaseTeam=resolve});
+ let releaseActivity;ops.activityGate=new Promise(resolve=>{releaseActivity=resolve});
+ try {
+  await act(async()=>document.querySelector('nav a[href="/institutes/team"]').click());
+  await until(()=>document.querySelector('.contentLoading'));
+  assert.equal(document.querySelector('[aria-label="System admin"]'),navigation);
+  assert.equal(navigation.closest('[inert]'),null);
+  assert.equal(document.querySelector('.shellLoading'),null);
+  assert.ok(document.querySelector('.pendingShell [aria-labelledby="system-team-title"]'));
+  await act(async()=>document.querySelector('nav a[href="/institutes/activity"]').click());
+  await until(()=>document.querySelector('.pendingShell [aria-labelledby="activity-title"]'));
+  await act(async()=>releaseTeam());
+  assert.ok(document.querySelector('.contentLoading'));
+  assert.equal(navigation.closest('[inert]'),null);
+  await act(async()=>releaseActivity());
+  await until(()=>!document.querySelector('.pendingShell'));
+  assert.equal(document.querySelector('[aria-label="System admin"]'),navigation);
+  assert.ok(document.querySelector('[aria-labelledby="activity-title"]'));
+  assert.equal(document.querySelector('[aria-labelledby="system-team-title"]'),null);
+ }finally{releaseTeam();releaseActivity()}
+});
+test('System Admin request errors release the page and leave navigation available',async()=>{
+ let release;team.gate=new Promise(resolve=>{release=resolve});team.failure=new Error('Unavailable');
+ try {
+  await render('checkit_admin','/institutes/team');await until(()=>document.querySelector('.shellLoading'));
+  await act(async()=>release());
+  await until(()=>!document.querySelector('.pendingShell'));
+  assert.match(document.querySelector('[role="alert"]').textContent,/could not load/);
+  assert.equal(document.querySelector('[aria-label="System admin"]').closest('[inert]'),null);
+ }finally{release()}
+});
+
+test('a delayed System Admin page import keeps navigation visible and uses the workspace loader',async()=>{
+ await render();await until(()=>document.querySelectorAll('tbody tr').length===2&&!document.querySelector('.pendingShell'));
+ const navigation=document.querySelector('[aria-label="System admin"]');
+ let release;ops.activityModuleGate=new Promise(resolve=>{release=resolve});
+ let duringLoad;
+ const timer=window.setTimeout(()=>{
+  duringLoad={navigation:document.querySelector('[aria-label="System admin"]'),inert:navigation.closest('[inert]'),
+   fullPage:document.querySelector('.shellLoading'),workspace:document.querySelector('.contentLoading')};
+  release();
+ },100);
+ try {
+  await act(async()=>document.querySelector('nav a[href="/institutes/activity"]').click());
+  await until(()=>document.querySelector('[aria-labelledby="activity-title"]')&&!document.querySelector('.pendingShell'));
+  assert.equal(duringLoad.navigation,navigation);
+  assert.equal(duringLoad.inert,null);
+  assert.equal(duringLoad.fullPage,null);
+  assert.ok(duringLoad.workspace);
+  assert.equal(document.querySelector('[aria-label="System admin"]'),navigation);
+ }finally{window.clearTimeout(timer);release()}
 });

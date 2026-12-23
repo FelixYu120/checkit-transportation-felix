@@ -3200,7 +3200,7 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
 
   if (reportLoadError || profileRoleError) {
     return (
-      <main className={styles.builderPage} data-theme="light">
+      <main className={styles.builderPage} data-theme="light" data-page-loading={!reportLoadError && !profileRoleError && (isReportLoading || isReportAccessPending)}>
         <div className={styles.builderAccessLoading} role="alert">
           <p>{reportLoadError || profileRoleError}</p>
           <div className={styles.builderErrorActions}>
@@ -3214,7 +3214,7 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
 
   if (isReportAccessPending) {
     return (
-      <main className={styles.builderPage} data-theme="light">
+      <main className={styles.builderPage} data-theme="light" data-page-loading={!reportLoadError && !profileRoleError && (isReportLoading || isReportAccessPending)}>
         <div className={styles.builderAccessLoading} role="status" aria-live="polite">
           <span className={styles.builderAccessSpinner} aria-hidden="true" />
           <p>Loading report...</p>
@@ -3225,7 +3225,7 @@ export const InsightBuilderPage = ({ type = 'solo', title = 'Solo Insight' }) =>
 
   // Ensure app stays strictly in light mode
   return (
-    <main className={styles.builderPage} data-theme="light">
+    <main className={styles.builderPage} data-theme="light" data-page-loading={!reportLoadError && !profileRoleError && (isReportLoading || isReportAccessPending)}>
 
       {/* TOP NAVBAR */}
       <header className={styles.builderTopNav}>
@@ -5148,7 +5148,7 @@ const InsightsStudio = () => {
   };
 
   return (
-    <main className={styles.page}>
+    <main className={styles.page} data-page-loading={isLoading}>
       <section className={styles.content}>
 
         {/* HERO SECTION */}

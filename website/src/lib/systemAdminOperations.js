@@ -1,3 +1,4 @@
+import { normalizeCommercialDetails, commercialDetailsMatch } from './organizationCommercial.js';
 import { fetchInstituteAccess } from './instituteAccess.js';
 
 async function call(client, endpoint, input) {
@@ -23,15 +24,17 @@ export async function fetchOrganizationDetails(client, id) {
   if (!validDetails(data, id)) throw new Error('Organization details could not be verified.');
   return data;
 }
-export async function saveOrganizationDetails(client, details, contacts, onboardingStatus) {
+export async function saveOrganizationDetails(client, details, contacts, onboardingStatus, commercial) {
   if (!validDetails(details, details?.institute_id) || !Object.hasOwn(ONBOARDING_STATUSES, onboardingStatus) || !Array.isArray(contacts) || contacts.length > 20) throw new Error('Check the organization details.');
   const clean = contacts.map(contact => ({ name: String(contact.name || '').trim(), email: String(contact.email || '').trim().toLowerCase(), phone: String(contact.phone || '').trim(), title: String(contact.title || '').trim() }));
   if (clean.some(contact => !contact.name || contact.name.length > 150 || contact.email.length > 254 || contact.phone.length > 40 || contact.title.length > 100 || (contact.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)))) throw new Error('Each contact needs a name and valid contact details.');
-  const data = await call(client, 'save_system_admin_organization_details', { target_institute: details.institute_id, expected_version: details.version, contacts: clean, onboarding_status: onboardingStatus });
+  const cleanCommercial = commercial === undefined ? undefined : normalizeCommercialDetails(commercial);
+  const data = await call(client, cleanCommercial === undefined ? 'save_system_admin_organization_details' : 'save_system_admin_organization_commercial', { target_institute: details.institute_id, expected_version: details.version, contacts: clean, onboarding_status: onboardingStatus, ...(cleanCommercial === undefined ? {} : { commercial: cleanCommercial }) });
   if (!validDetails(data, details.institute_id) || data.onboarding_status !== onboardingStatus || JSON.stringify(data.contacts) !== JSON.stringify(clean)) {
     // JSON object key order is not significant in the database response.
     if (!validDetails(data, details.institute_id) || data.onboarding_status !== onboardingStatus || JSON.stringify(data.contacts.map(contact => [contact.name, contact.email, contact.phone, contact.title])) !== JSON.stringify(clean.map(contact => [contact.name, contact.email, contact.phone, contact.title]))) throw new Error('Saved details could not be confirmed. Reload before trying again.');
   }
+  if (cleanCommercial !== undefined && (!data.commercial || !commercialDetailsMatch(normalizeCommercialDetails(data.commercial), cleanCommercial))) throw new Error('Saved billing and contract details could not be confirmed. Reload before trying again.');
   return data;
 }
 function validMember(data, id) {
@@ -56,7 +59,8 @@ export async function fetchAdminActivity(client, { cursor = null, search = '' } 
   return data;
 }
 export const ACTIVITY_LABELS = {
-  organization_created: 'Created organization', organization_removed: 'Removed organization', organization_archived: 'Archived organization', organization_restored: 'Restored organization', organization_updated: 'Updated organization', organization_details_updated: 'Updated organization details',
+  banner_created: 'Created banner', banner_updated: 'Updated banner', banner_removed: 'Removed banner',
+  organization_commercial_updated: 'Updated billing and contract', organization_created: 'Created organization', organization_removed: 'Removed organization', organization_archived: 'Archived organization', organization_restored: 'Restored organization', organization_updated: 'Updated organization', organization_details_updated: 'Updated organization details',
   invitation_revoked: 'Revoked invitation', member_created: 'Created member', member_removed: 'Removed member', member_invited: 'Sent invitation', member_suspended: 'Suspended member', member_reactivated: 'Reactivated member', member_access_changed: 'Changed member access', member_scope_changed: 'Changed location access', member_role_changed: 'Changed member role', role_changed: 'Changed role definition', group_changed: 'Changed group access',
   auth_login: 'Sign-in event', auth_logout: 'Signed out', auth_mfa_code_login: 'Authenticator sign-in event', auth_invite_accepted: 'Accepted invitation', auth_user_signedup: 'Signed up', auth_user_invited: 'Auth invitation event', auth_user_deleted: 'Auth account removed', auth_user_modified: 'Auth account updated', auth_user_updated_password: 'Changed password', auth_user_recovery_requested: 'Requested password reset', auth_token_revoked: 'Revoked session',
 };

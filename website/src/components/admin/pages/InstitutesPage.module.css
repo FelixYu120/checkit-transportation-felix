@@ -160,3 +160,7 @@
 .iconAction:hover:not(:disabled) { background: #e6ede5; border-color: #d0dad2; }
 .iconAction:focus-visible { outline: 2px solid var(--checkit-green, #34524d); outline-offset: 2px; }
 .iconAction:disabled { opacity: .35; cursor: default; }
+
+.memberSearch { width: 100%; margin-top: 14px; }
+.memberPagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.memberPagination nav { display: flex; align-items: center; gap: 10px; }
